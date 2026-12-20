@@ -543,6 +543,80 @@ function notes(providers) {
   notesEl.replaceChildren(...out.map(([name, msg]) => h('span', {}, h('b', { text: name }), ` ${msg}`)));
 }
 
+/* ---------- recentes à deriva: espalhados fora da área do que está em foco ---------- */
+
+const driftEl = $('drift');
+const hash32 = (str) => { let x = 2166136261; for (const ch of str) x = Math.imul(x ^ ch.charCodeAt(0), 16777619); return x >>> 0; };
+const rng = (seed) => { let s = seed || 1; return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296; };
+
+/** Zonas proibidas [x0, x1, y0, y1] em %, por foco. */
+function keepOut(f, narrow) {
+  if (narrow) return f === 'time' ? [[0, 100, 26, 66], [0, 100, 90, 100]] : [[0, 100, 18, 80], [0, 100, 0, 12], [0, 100, 88, 100]];
+  if (f === 'music') return [[4, 64, 30, 70], [62, 100, 0, 16], [60, 100, 88, 100], [0, 30, 88, 100]];
+  if (f === 'film') return [[4, 68, 20, 80], [62, 100, 0, 8], [60, 100, 88, 100], [0, 30, 88, 100]];
+  return [[20, 80, 24, 70], [0, 32, 88, 100], [60, 100, 88, 100]];
+}
+
+let driftItems = [];
+function layoutDrift() {
+  const narrow = innerWidth < 720;
+  const zones = keepOut(focus, narrow);
+  const placed = [];
+  const minPx = narrow ? 56 : 80;
+  for (const { el, key } of driftItems) {
+    const r = rng(hash32(key));
+    let spot = null;
+    for (let i = 0; i < 60 && !spot; i++) {
+      const x = 5 + r() * 90, y = 7 + r() * 86;
+      if (zones.some(([x0, x1, y0, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1)) continue;
+      if (placed.some((p) => Math.hypot(((p.x - x) * innerWidth) / 100, ((p.y - y) * innerHeight) / 100) < minPx)) continue;
+      spot = { x, y };
+    }
+    el.hidden = !spot;
+    if (!spot) continue;
+    placed.push(spot);
+    el.style.setProperty('--l', `${spot.x}%`);
+    el.style.setProperty('--t', `${spot.y}%`);
+    el.dataset.side = spot.x > 80 ? 'r' : spot.x < 20 ? 'l' : 'c';
+  }
+}
+
+function renderDrift(tracks, films) {
+  const narrow = innerWidth < 720;
+  const sig = [tracks, films].map((l) => l.map((i) => [i.title, i.subtitle, i.image]));
+  if (!changed('drift', [sig, narrow])) { layoutDrift(); return; }
+  const seen = new Set();
+  const uniq = (list, kind, max) => list.filter((it) => {
+    const k = `${kind}|${it.title}|${it.subtitle || ''}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  }).slice(0, max);
+  const t = uniq(tracks, 'm', narrow ? 5 : 8).map((it) => ({ it, kind: 'm' }));
+  const f = uniq(films, 'f', narrow ? 3 : 6).map((it) => ({ it, kind: 'f' }));
+  // intercala músicas e filmes para o espalhamento não agrupar um tipo só
+  const mixed = [];
+  for (let i = 0; i < Math.max(t.length, f.length); i++) { if (t[i]) mixed.push(t[i]); if (f[i]) mixed.push(f[i]); }
+
+  driftItems = mixed.map(({ it, kind }, i) => {
+    const key = `${kind}|${it.title}|${it.subtitle || ''}`;
+    const r = rng(hash32(key + 'm'));
+    const w = kind === 'm' ? (narrow ? 34 : 'clamp(38px, 5.2vmin, 58px)') : (narrow ? 26 : 'clamp(28px, 3.8vmin, 42px)');
+    const wv = typeof w === 'number' ? `${w}px` : w;
+    const hv = kind === 'm' ? wv : `calc(${wv} * 1.5)`;
+    const cap = h('span', { class: 'cap' }, h('span', { text: it.title }), h('small', { text: [it.subtitle, kind === 'f' && it.rating ? stars(it.rating) : '', when(it)].filter(Boolean).join(' · ') }));
+    const el = h('a', { class: 'dr', role: 'listitem', 'aria-label': `${it.title}${it.subtitle ? `, ${it.subtitle}` : ''}`, tabindex: safeUrl(it.url) ? null : '0' },
+      it.image ? h('img', { src: proxy(it.image), alt: '', loading: 'lazy', decoding: 'async' }) : h('span', { class: 'ph' }), cap);
+    setLink(el, it);
+    for (const [k, v] of Object.entries({ '--w': wv, '--h': hv, '--dx': `${(r() * 24 - 12).toFixed(1)}px`, '--dy': `${(r() * 24 - 12).toFixed(1)}px`, '--dur': `${(9 + r() * 9).toFixed(1)}s`, '--dly': `${(-r() * 12).toFixed(1)}s` })) el.style.setProperty(k, v);
+    el.querySelector('img')?.addEventListener('error', (e) => e.target.replaceWith(h('span', { class: 'ph' })), { once: true });
+    return { el, key };
+  });
+  driftEl.replaceChildren(...driftItems.map((d) => d.el));
+  layoutDrift();
+}
+addEventListener('resize', () => layoutDrift());
+
 function render(payload) {
   const by = (kind) => payload.providers.filter((p) => p.kind === kind);
   const audio = by('audio'), screens = by('screen');
@@ -563,6 +637,11 @@ function render(payload) {
   filmEl.dataset.role = focus === 'film' ? 'focus' : 'whisper';
   renderTrack(track, live);
   renderFilm(film);
+  const same = (a, b) => a && b && a.title === b.title && (a.subtitle || '') === (b.subtitle || '');
+  renderDrift(
+    am.recent.filter((t) => !same(t, track)),
+    films.filter((f) => !same(f, film)),
+  );
 
   document.title = live ? `♪ ${track.title}, ${track.subtitle} · Atmosphere` : 'Atmosphere';
   notes(payload.providers);

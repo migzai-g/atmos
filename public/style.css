@@ -168,6 +168,26 @@ body[data-focus="music"] .cover { animation: float 9s ease-in-out infinite; }
 .item[data-role="whisper"] .title { font-size: .9375rem; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item[data-role="whisper"] .sub { font-size: .625rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* ---------- recentes: miniaturas à deriva ---------- */
+.drift { position: absolute; inset: 0; pointer-events: none; }
+.dr {
+  position: absolute; left: var(--l); top: var(--t); pointer-events: auto; opacity: .4;
+  animation: fade-in 1.4s ease backwards, drift var(--dur) ease-in-out var(--dly) infinite alternate;
+  transition: left var(--move), top var(--move), opacity .4s ease;
+}
+.dr img, .dr .ph { display: block; width: var(--w); height: var(--h); object-fit: cover; border-radius: 2px; background: color-mix(in srgb, var(--accent) 25%, transparent); }
+.dr:hover, .dr:focus-visible { opacity: 1; z-index: 3; }
+.dr .cap {
+  position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); width: max-content; max-width: 14rem;
+  display: flex; flex-direction: column; align-items: center; text-align: center; gap: .1rem;
+  font: italic 400 .8125rem/1.25 var(--text); opacity: 0; transition: opacity .3s ease; pointer-events: none;
+}
+.dr .cap small { font: 600 .5625rem/1.2 var(--display); font-stretch: 112%; letter-spacing: .16em; text-transform: uppercase; color: var(--mute); }
+.dr:hover .cap, .dr:focus-visible .cap { opacity: 1; }
+.dr[data-side="r"] .cap { left: auto; right: 0; transform: none; align-items: flex-end; text-align: right; }
+.dr[data-side="l"] .cap { left: 0; transform: none; align-items: flex-start; text-align: left; }
+@keyframes drift { from { transform: translate(0, 0); } to { transform: translate(var(--dx), var(--dy)); } }
+
 /* ---------- avisos discretos ---------- */
 .notes { position: fixed; left: var(--pad); top: var(--pad); z-index: 2; max-width: min(34ch, 60vw); font: italic 400 .875rem/1.4 var(--text); color: var(--mute); }
 .notes:empty { display: none; }
