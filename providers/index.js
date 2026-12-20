@@ -16,7 +16,7 @@ import goodreads from './goodreads.js';
  *     kind: 'audio' | 'screen' | 'reading',  // em qual cena da interface entra
  *     ttl:  600_000,                // quanto tempo (ms) manter em cache
  *     setup: 'Como configurar...',  // dica mostrada quando falta configuração
- *     isConfigured(): boolean,
+ *     isConfigured(): boolean | Promise<boolean>,
  *     fetch(): Promise<{
  *       now:        Item | null,    // o que está acontecendo agora
  *       recent:     Item[],         // atividade recente (mais nova primeiro)
@@ -49,7 +49,7 @@ export async function collect(remember) {
   return Promise.all(
     providers.map(async (p) => {
       const base = { id: p.id, name: p.name, kind: p.kind };
-      if (!p.isConfigured()) return { ...base, status: 'not_configured', setup: p.setup };
+      if (!(await p.isConfigured())) return { ...base, status: 'not_configured', setup: p.setup };
       try {
         const r = await remember(`provider:${p.id}`, p.ttl, () => p.fetch());
         const d = r.value;

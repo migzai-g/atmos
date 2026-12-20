@@ -16,7 +16,7 @@ const SCOPES = 'user-read-currently-playing user-read-recently-played user-top-r
 const slow = createCache(); // top artistas/faixas mudam devagar: 30 min
 
 const clientId = () => env('SPOTIFY_CLIENT_ID');
-const stored = () => tokens.get('spotify');
+const stored = () => tokens.get('spotify'); // assíncrono
 
 // ---------------------------------------------------------------- tokens
 
@@ -25,7 +25,7 @@ let refreshing = null;
 async function refresh() {
   if (refreshing) return refreshing;
   refreshing = (async () => {
-    const t = stored();
+    const t = await stored();
     if (!t?.refreshToken) throw new ProviderError('auth', 'Spotify não conectado. Autorize a conta (veja o README).');
     let json;
     try {
@@ -49,7 +49,7 @@ async function refresh() {
       refreshToken: json.refresh_token || t.refreshToken,
       expiresAt: Date.now() + (Number(json.expires_in) || 3600) * 1000,
     };
-    tokens.set('spotify', next);
+    await tokens.set('spotify', next);
     return next;
   })().finally(() => {
     refreshing = null;
@@ -58,7 +58,7 @@ async function refresh() {
 }
 
 async function accessToken(force = false) {
-  const t = stored();
+  const t = await stored();
   if (!t) throw new ProviderError('auth', 'Spotify não conectado. Autorize a conta (veja o README).');
   if (!force && t.accessToken && t.expiresAt - Date.now() > 60_000) return t.accessToken;
   return (await refresh()).accessToken;
@@ -154,7 +154,9 @@ export default {
       : 'Defina SPOTIFY_CLIENT_ID (e ADMIN_TOKEN) no .env, registre o redirect URI no painel do Spotify e autorize a conta (veja o README).';
   },
 
-  isConfigured: () => Boolean(clientId() && stored()?.refreshToken),
+  async isConfigured() {
+    return Boolean(clientId() && (await stored())?.refreshToken);
+  },
 
   async fetch() {
     const [playing, recent, artists, tracks] = await Promise.all([
@@ -200,7 +202,7 @@ export default {
         code_verifier: verifier,
       });
       if (!json?.access_token || !json?.refresh_token) throw new ProviderError('auth', 'O Spotify não devolveu uma sessão válida.');
-      tokens.set('spotify', {
+      await tokens.set('spotify', {
         accessToken: json.access_token,
         refreshToken: json.refresh_token,
         expiresAt: Date.now() + (Number(json.expires_in) || 3600) * 1000,
@@ -209,6 +211,6 @@ export default {
       });
     },
 
-    disconnect: () => tokens.delete('spotify'),
+    disconnect: () => tokens.delete('spotify'), // assíncrono
   },
 };

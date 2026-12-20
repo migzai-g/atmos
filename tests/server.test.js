@@ -55,7 +55,7 @@ test('auth: rotas fechadas sem token de admin e 404 para provedor sem login', as
   assert.equal((await get('/auth/spotify/disconnect', { method: 'POST' })).status, 403);
 });
 
-test('auth: start redireciona ao Spotify com PKCE e state; callback exige o state emitido', async () => {
+test('auth: start redireciona ao Spotify com PKCE e cookie assinado; callback exige state + cookie', async () => {
   const r = await get('/auth/spotify/start?key=' + ADMIN);
   assert.equal(r.status, 302);
   const u = new URL(r.headers.get('location'));
@@ -64,16 +64,20 @@ test('auth: start redireciona ao Spotify com PKCE e state; callback exige o stat
   assert.equal(u.searchParams.get('code_challenge_method'), 'S256');
   const state = u.searchParams.get('state');
   assert.match(state, /^[0-9a-f]{32}$/);
+  const setCookie = r.headers.get('set-cookie');
+  assert.match(setCookie, /^atm_oauth=[\w-]+\.[\w-]+; Path=\/auth; HttpOnly; SameSite=Lax/);
+  const cookie = setCookie.split(';')[0];
+  const bad = '/?auth_error=spotify';
 
-  // state inventado, ausente ou de outro provedor → recusado
-  assert.equal((await get('/auth/spotify/callback?code=x&state=forjado')).headers.get('location'), '/?auth_error=spotify');
-  assert.equal((await get('/auth/spotify/callback?code=x')).headers.get('location'), '/?auth_error=spotify');
-  assert.equal((await get(`/auth/lastfm/callback?token=x&state=${state}`)).headers.get('location'), '/?auth_error=lastfm');
-  // o state vale uma vez só
-  const first = await get(`/auth/spotify/callback?error=access_denied&state=${state}`);
-  assert.equal(first.headers.get('location'), '/?auth_error=spotify'); // usuário negou
-  const reuse = await get(`/auth/spotify/callback?code=x&state=${state}`);
-  assert.equal(reuse.headers.get('location'), '/?auth_error=spotify');
+  // sem cookie (outro navegador), state inventado, cookie adulterado ou de outro provedor → recusado
+  assert.equal((await get(`/auth/spotify/callback?code=x&state=${state}`)).headers.get('location'), bad);
+  assert.equal((await get('/auth/spotify/callback?code=x&state=forjado', { headers: { cookie } })).headers.get('location'), bad);
+  assert.equal((await get(`/auth/spotify/callback?code=x&state=${state}`, { headers: { cookie: cookie.slice(0, -2) + 'xx' } })).headers.get('location'), bad);
+  assert.equal((await get(`/auth/lastfm/callback?token=x&state=${state}`, { headers: { cookie } })).headers.get('location'), '/?auth_error=lastfm');
+  // cookie e state válidos, mas o usuário negou no Spotify → erro público e cookie apagado
+  const denied = await get(`/auth/spotify/callback?error=access_denied&state=${state}`, { headers: { cookie } });
+  assert.equal(denied.headers.get('location'), bad);
+  assert.match(denied.headers.get('set-cookie'), /Max-Age=0/);
 });
 
 test('proxy de imagens: só HTTPS e só hosts permitidos (inclui Spotify e Goodreads)', async () => {

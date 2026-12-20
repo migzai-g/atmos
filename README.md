@@ -36,6 +36,17 @@ Aparecem: o que toca agora, histórico recente, artistas mais ouvidos (com foto,
 
 Observação: apps novos do Spotify ficam em "modo de desenvolvimento", em que só usuários adicionados ao app (em *User Management*) conseguem autorizar. Adicione o seu e-mail ali.
 
+### Hospedar na Vercel (ou outro serviço serverless)
+
+Nesses serviços não dá para gravar arquivos, então os tokens do login (Spotify) vão para o **Upstash Redis**:
+
+1. Na Vercel: Storage → Marketplace → Upstash Redis → crie um banco gratuito e conecte ao projeto. Isso cadastra `KV_REST_API_URL` e `KV_REST_API_TOKEN` sozinho (também aceitamos `UPSTASH_REDIS_REST_URL`/`_TOKEN`).
+2. Cadastre também `ADMIN_TOKEN`, `PUBLIC_URL=https://seu-dominio` e as chaves dos serviços em Settings → Environment Variables, e faça um novo deploy.
+3. O Redirect URI no Spotify deve ser `https://seu-dominio/auth/spotify/callback`.
+4. Abra `https://seu-dominio/auth/spotify/start?key=SEU_ADMIN_TOKEN` e autorize.
+
+Sem essas variáveis do Redis, o servidor usa o arquivo `data/tokens.json` (ótimo localmente). O estado do login (anti-CSRF e PKCE) vai num cookie assinado com o `ADMIN_TOKEN`, então funciona mesmo quando o retorno cai em outra instância.
+
 ### Conectar o Last.fm por login (opcional)
 
 Necessário só se seu perfil for privado. Defina `LASTFM_SHARED_SECRET`, `PUBLIC_URL` e um `ADMIN_TOKEN` longo, e abra:
@@ -49,7 +60,7 @@ Sem `ADMIN_TOKEN`, as rotas `/auth/*` ficam fechadas. Para desconectar qualquer 
 ## Segurança
 
 - Proxy de imagens (`/img`) só aceita HTTPS dos hosts de capas/pôsteres (Last.fm, Letterboxd, TMDB, Spotify, Goodreads/Amazon).
-- Login OAuth com `state` de uso único e expiração de 10 min (anti-CSRF) e PKCE no Spotify.
+- Login OAuth com `state` num cookie assinado (HttpOnly, SameSite=Lax, 10 min, apagado ao voltar) e PKCE no Spotify.
 - Cabeçalhos CSP estritos, limite de requisições por IP, cache com "último valor bom" se um serviço cair.
 - O `ADMIN_TOKEN` na URL de `/auth/<servico>/start` pode ficar no histórico do navegador; use-o apenas em máquina sua, ou envie-o no cabeçalho `x-admin-token`.
 - Se publicar na internet, ponha atrás de HTTPS e defina `TRUST_PROXY=1` se houver proxy reverso.

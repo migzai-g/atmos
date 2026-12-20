@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { dirname, extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ loadEnv(join(ROOT, '.env'));
 const { createCache } = await import('./lib/cache.js');
 const { publicError, ProviderError } = await import('./lib/http.js');
 const { collect, findProvider } = await import('./providers/index.js');
+const { newState, seal, open, readCookie, setCookie, COOKIE } = await import('./lib/oauth-state.js');
 const { isAllowedImage, MAX_IMAGE_BYTES } = await import('./lib/images.js');
 const { fetchWeather, weatherConfigured } = await import('./providers/weather.js');
 
@@ -133,17 +134,8 @@ async function serveStatic(res, pathname) {
 
 // ---------------------------------------------------------------- login (OAuth) dos provedores
 
-// state -> { id, verifier, exp }. O state amarra o retorno ao login que NÓS iniciamos (anti-CSRF).
-const pendingStates = new Map();
-function consumeState(state, id) {
-  const p = pendingStates.get(state);
-  pendingStates.delete(state);
-  return p && p.id === id && p.exp > Date.now() ? p : null;
-}
-setInterval(() => {
-  const now = Date.now();
-  for (const [s, p] of pendingStates) if (now > p.exp) pendingStates.delete(s);
-}, 60_000).unref();
+// O state do login vai num cookie assinado (lib/oauth-state.js), não na memória:
+// em hospedagem serverless a volta do login pode cair em outra instância.
 
 async function handleAuth(req, res, url) {
   const m = url.pathname.match(/^\/auth\/([a-z0-9-]+)\/(start|callback|disconnect)$/);
@@ -157,15 +149,16 @@ async function handleAuth(req, res, url) {
     if (!provider.auth.configured()) {
       return sendJson(res, 400, { error: `${provider.name} não está configurado no .env (veja o README).` });
     }
-    // O verifier (PKCE) só existe depois de start(); o state é criado antes para entrar na URL.
-    const state = randomBytes(16).toString('hex');
+    const state = newState();
     const { url: authorizeUrl, verifier } = provider.auth.start({ redirectUri, state });
-    pendingStates.set(state, { id, verifier, exp: Date.now() + 10 * 60_000 });
+    const cookie = setCookie(seal({ id, state, verifier }, env('ADMIN_TOKEN')), { secure: PUBLIC_URL.startsWith('https:') });
+    res.setHeader('set-cookie', cookie);
     return redirect(res, authorizeUrl);
   }
 
   if (action === 'callback' && req.method === 'GET') {
-    const pending = consumeState(url.searchParams.get('state') || '', id);
+    const pending = open(readCookie(req.headers.cookie, COOKIE), { id, state: url.searchParams.get('state') || '' }, env('ADMIN_TOKEN'));
+    res.setHeader('set-cookie', setCookie('', { secure: PUBLIC_URL.startsWith('https:'), maxAge: 0 })); // uso único
     if (!pending) return redirect(res, `/?auth_error=${id}`);
     try {
       await provider.auth.complete(url.searchParams, { redirectUri, verifier: pending.verifier });
@@ -178,7 +171,7 @@ async function handleAuth(req, res, url) {
 
   if (action === 'disconnect' && req.method === 'POST') {
     if (!isAdmin(req, url)) return sendJson(res, 403, { error: 'ADMIN_TOKEN ausente ou incorreto.' });
-    provider.auth.disconnect();
+    await provider.auth.disconnect();
     return sendJson(res, 200, { ok: true });
   }
 

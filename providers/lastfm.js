@@ -9,8 +9,8 @@ const AUTH_URL = 'https://www.last.fm/api/auth/';
 const slow = createCache(); // rankings mudam devagar
 const PLACEHOLDER_HASH = '2a96cbd8b46e442fc41c2b86b821562f'; // estrela cinza padrão do Last.fm
 
-function credentials() {
-  const stored = tokens.get('lastfm');
+async function credentials() {
+  const stored = await tokens.get('lastfm');
   return {
     key: env('LASTFM_API_KEY'),
     secret: env('LASTFM_SHARED_SECRET'),
@@ -114,13 +114,13 @@ export default {
   ttl: 20_000,
   setup: 'Defina LASTFM_API_KEY e LASTFM_USERNAME no .env (ou conecte a conta pelo login do Last.fm).',
 
-  isConfigured() {
-    const c = credentials();
+  async isConfigured() {
+    const c = await credentials();
     return Boolean(c.key && c.user);
   },
 
   async fetch() {
-    const c = credentials();
+    const c = await credentials();
     const base = { user: c.user };
     const [recent, artists, albums] = await Promise.all([
       call('user.getRecentTracks', { ...base, limit: 30 }, c),
@@ -146,8 +146,7 @@ export default {
 // --- Fluxo de login (auth.getToken -> usuário autoriza -> auth.getSession) ---
 
 export function authConfigured() {
-  const c = credentials();
-  return Boolean(c.key && env('LASTFM_SHARED_SECRET'));
+  return Boolean(env('LASTFM_API_KEY') && env('LASTFM_SHARED_SECRET'));
 }
 
 export function authUrl(callbackUrl) {
@@ -159,9 +158,9 @@ export async function completeAuth(token) {
   const json = await call('auth.getSession', { token }, c, { signed: true });
   const session = json?.session;
   if (!session?.key || !session?.name) throw new ProviderError('auth', 'O Last.fm não devolveu uma sessão válida.');
-  tokens.set('lastfm', { username: session.name, sessionKey: session.key, connectedAt: new Date().toISOString() });
+  await tokens.set('lastfm', { username: session.name, sessionKey: session.key, connectedAt: new Date().toISOString() });
   return session.name;
 }
 
 export const disconnect = () => tokens.delete('lastfm');
-export const connectedUser = () => tokens.get('lastfm')?.username || null;
+export const connectedUser = async () => (await tokens.get('lastfm'))?.username || null;

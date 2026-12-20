@@ -77,13 +77,13 @@ test('spotify: PKCE — a URL leva o desafio S256 do verifier e o callback troca
   assert.equal(sent.body.get('grant_type'), 'authorization_code');
   assert.equal(sent.body.get('code_verifier'), verifier);
   assert.equal(sent.body.has('client_secret'), false);
-  assert.equal(tokens.get('spotify').refreshToken, 'RT1');
-  assert.equal(spotify.isConfigured(), true);
+  assert.equal((await tokens.get('spotify')).refreshToken, 'RT1');
+  assert.equal(await spotify.isConfigured(), true);
   assert.equal(statSync(process.env.ATMOSPHERE_TOKENS_FILE).mode & 0o777, 0o600); // só o dono lê
 });
 
 test('spotify: renova o token expirado e repete a chamada com o novo', async () => {
-  tokens.set('spotify', { accessToken: 'VELHO', refreshToken: 'RT1', expiresAt: Date.now() - 1000 });
+  await tokens.set('spotify', { accessToken: 'VELHO', refreshToken: 'RT1', expiresAt: Date.now() - 1000 });
   const realFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (u, init = {}) => {
@@ -105,19 +105,19 @@ test('spotify: renova o token expirado e repete a chamada com o novo', async () 
   assert.equal(calls[0].url, 'https://accounts.spotify.com/api/token');
   assert.equal(calls[0].body.get('grant_type'), 'refresh_token');
   assert.ok(calls.slice(1).every((c) => c.auth === 'Bearer NOVO'));
-  const saved = tokens.get('spotify');
+  const saved = await tokens.get('spotify');
   assert.equal(saved.accessToken, 'NOVO');
   assert.equal(saved.refreshToken, 'RT1'); // mantém o refresh token anterior
   assert.ok(!readFileSync(process.env.ATMOSPHERE_TOKENS_FILE, 'utf8').includes('client_secret'));
 });
 
 test('spotify: autorização negada no retorno vira erro público, sem gravar tokens', async () => {
-  tokens.delete('spotify');
+  await tokens.delete('spotify');
   await assert.rejects(
     spotify.auth.complete(new URLSearchParams({ error: 'access_denied', state: 's' }), { redirectUri: 'x', verifier: 'v' }),
     (e) => e.code === 'auth',
   );
-  assert.equal(tokens.get('spotify'), null);
+  assert.equal(await tokens.get('spotify'), null);
 });
 
 const GR = `<?xml version="1.0"?><rss version="2.0"><channel>
