@@ -1,0 +1,13 @@
+{
+  "name": "atmosphere",
+  "version": "1.0.0",
+  "description": "Sua atividade digital como uma composição visual viva.",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test \"tests/*.test.js\""
+  }
+}
