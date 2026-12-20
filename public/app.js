@@ -8,6 +8,8 @@
        chuva, neve, estrelas e raios conforme o clima.
    ========================================================================== */
 
+import { createSky, createBackdrop, skyModel, themeFor, hslToRgb, rgbToHsl, isSouth } from './sky.js';
+
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
 const body = document.body;
@@ -90,26 +92,6 @@ const stars = (r) => '★'.repeat(Math.floor(r)) + (r - Math.floor(r) >= 0.5 ? '
 
 /* ============================================================ cor */
 
-function hslToRgb(hue, s, l) {
-  const hh = ((hue % 360) + 360) % 360;
-  const a = s * Math.min(l, 1 - l);
-  const f = (n) => {
-    const k = (n + hh / 30) % 12;
-    return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
-  };
-  return [f(0), f(8), f(4)];
-}
-
-function rgbToHsl(r, g, b) {
-  r /= 255; g /= 255; b /= 255;
-  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
-  const l = (max + min) / 2;
-  if (!d) return [0, 0, l];
-  const s = d / (1 - Math.abs(2 * l - 1));
-  let hue = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  return [(hue * 60 + 360) % 360, s, l];
-}
-
 /** Duas cores dominantes de uma imagem (matiz e saturação), pesadas pela saturação. */
 function extractPalette(img) {
   try {
@@ -147,14 +129,6 @@ function extractPalette(img) {
 const palettes = { music: null, film: null };
 let weatherState = null; // { category, isDay }
 
-const AMBIENT = {
-  dawn:    { h1: 18,  s1: 0.6,  h2: 340, s2: 0.5 },
-  day:     { h1: 205, s1: 0.4,  h2: 170, s2: 0.35 },
-  dusk:    { h1: 22,  s1: 0.65, h2: 320, s2: 0.5 },
-  evening: { h1: 285, s1: 0.4,  h2: 235, s2: 0.4 },
-  night:   { h1: 235, s1: 0.35, h2: 262, s2: 0.3 },
-};
-
 function phaseOf(date = new Date()) {
   const hr = date.getHours() + date.getMinutes() / 60;
   if (hr >= 22 || hr < 5) return 'night';
@@ -164,238 +138,42 @@ function phaseOf(date = new Date()) {
   return 'evening';
 }
 
-const MUTED = new Set(['rain', 'storm', 'drizzle', 'fog', 'clouds', 'snow']);
-const PRECIP = new Set(['rain', 'storm', 'drizzle', 'snow']);
-
-/* O que o canvas persegue. Números e vetores RGB, todos suavizados quadro a quadro. */
-const target = {
-  ground: [11, 13, 18], orb1: [60, 70, 200], orb2: [90, 60, 160], orb3: [40, 90, 170],
-  sun: [255, 214, 140], orbA: 0.6, sunA: 0.25, cinema: 0, speed: 1, stars: 0,
-};
-const cur = structuredClone(target);
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const backdrops = { music: null, film: null }; // capas desfocadas (sky.js)
 let focus = 'time';
 let mx = 0.5;
 let lastThemeKey = '';
+let tone = 'dark';
+let theme = null;
+let sky = null;
+const south = isSouth();
 
 function retheme() {
   const now = new Date();
   const phase = phaseOf(now);
   const pal = (focus === 'music' || focus === 'film') ? palettes[focus] : null;
-  const light = phase === 'day' && focus !== 'film';
-  const muted = MUTED.has(weatherState?.category);
   if (pal) mx = clamp(pal.h1 / 360, 0, 1);
-  let { h1, s1, h2, s2 } = pal || AMBIENT[phase];
-  if (!pal && muted) { s1 *= 0.55; s2 *= 0.55; }
-  const sa = clamp(s1 * 100, 38, 85) / 100;
-  const sb = clamp(s2 * 100, 30, 80) / 100;
-  const css = (c) => `rgb(${c.join(' ')})`;
-
-  let ground, ink, accent, o1, o2, o3;
-  if (light) {
-    ground = hslToRgb(h1, 0.2 + s1 * 0.14, 0.92);
-    ink = hslToRgb(h1, 0.35, 0.1);
-    accent = hslToRgb(h1, sa, 0.45);
-    [o1, o2, o3] = [hslToRgb(h1, sa, 0.72), hslToRgb(h2, sb, 0.78), hslToRgb(h1 - 25, sa, 0.82)];
-  } else {
-    const depth = focus === 'film' ? 0.04 : 0.07;
-    ground = hslToRgb(h1, clamp(s1 * 0.35, 0.08, 0.3), depth);
-    ink = hslToRgb(h1, 0.14, 0.93);
-    accent = hslToRgb(h1, sa, 0.6);
-    [o1, o2, o3] = [hslToRgb(h1, sa, 0.42), hslToRgb(h2, sb, 0.36), hslToRgb(h1 + 25, sa, 0.3)];
-  }
-
-  const hr = now.getHours() + now.getMinutes() / 60;
-  const sunP = (hr >= 6 && hr < 18) ? (hr - 6) / 12 : null;
-  const sunHue = sunP == null ? 215 : 40 - 25 * (1 - Math.sin(Math.PI * sunP));
-  Object.assign(target, {
-    ground, orb1: o1, orb2: o2, orb3: o3,
-    sun: sunP == null ? hslToRgb(215, 0.4, 0.88) : hslToRgb(sunHue, 0.95, 0.66),
-    orbA: light ? 0.7 : focus === 'film' ? 0.5 : 0.62,
-    sunA: sunP == null ? 0.16 : light ? 0.5 : 0.24,
-    cinema: focus === 'film' ? 1 : 0,
-    speed: focus === 'music' ? 1.7 : 1,
-    stars: !light && !PRECIP.has(weatherState?.category) && weatherState?.category !== 'fog' && (phase === 'night' || phase === 'evening' || focus === 'film') ? 1 : 0,
-  });
-
-  const key = [css(ground), css(ink), css(accent), focus, phase, light, mx.toFixed(2)].join('|');
+  theme = themeFor({ focus, pal, weather: weatherState, date: now, tone });
+  tone = theme.tone;
+  const css = (c) => `rgb(${c.map(Math.round).join(' ')})`;
+  const key = [css(theme.ground), css(theme.ink), css(theme.accent), focus, phase, theme.light, mx.toFixed(2)].join('|');
   if (key === lastThemeKey) return;
   lastThemeKey = key;
-  root.style.setProperty('--ground', css(ground));
-  root.style.setProperty('--ink', css(ink));
-  root.style.setProperty('--accent', css(accent));
+  root.style.setProperty('--ground', css(theme.ground));
+  root.style.setProperty('--ink', css(theme.ink));
+  root.style.setProperty('--accent', css(theme.accent));
   root.style.setProperty('--mx', mx.toFixed(3));
   body.dataset.focus = focus;
   body.dataset.phase = phase;
-  body.dataset.tone = light ? 'light' : 'dark';
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', css(ground));
-  if (reduceMotion) { Object.assign(cur, structuredClone(target)); drawOnce(); }
+  body.dataset.tone = theme.light ? 'light' : 'dark';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', css(theme.ground));
+  if (reduceMotion) sky?.drawOnce();
 }
 
-/* ============================================================ o céu (canvas) */
-
-const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const cv = $('sky');
-const ctx = cv.getContext('2d');
-const SCALE = 0.6; // resolução reduzida: degradês ficam macios e o custo cai
-let W = 0, H = 0;
-let rain = [], flakes = [], starsPts = [];
-let particleKind = '';
-
-const orbSpec = [
-  { ax: 0.30, ay: 0.22, fx: 0.050, fy: 0.037, px: 0.0, py: 1.3, r: 0.62 },
-  { ax: 0.34, ay: 0.26, fx: 0.041, fy: 0.058, px: 2.1, py: 0.4, r: 0.55 },
-  { ax: 0.26, ay: 0.30, fx: 0.063, fy: 0.045, px: 4.2, py: 2.6, r: 0.48 },
-];
-const halo = { x: 0.5, y: 0.5, a: 0 };
-let tt = 0;
-let lightning = 0, nextBolt = 6;
-
-function resize() {
-  W = innerWidth; H = innerHeight;
-  cv.width = Math.round(W * SCALE);
-  cv.height = Math.round(H * SCALE);
-  starsPts = Array.from({ length: Math.round(clamp((W * H) / 14000, 40, 140)) }, () => ({
-    x: Math.random(), y: Math.random() * 0.72, r: 0.4 + Math.random() * 1.1, ph: Math.random() * 6.28, sp: 0.4 + Math.random() * 1.2,
-  }));
-  particleKind = '';
-  if (reduceMotion) drawOnce();
-}
-
-function seedParticles(kind) {
-  particleKind = kind;
-  const n = { rain: 110, storm: 160, drizzle: 60, snow: 90 }[kind] || 0;
-  rain = kind === 'snow' ? [] : Array.from({ length: n }, () => ({ x: Math.random() * (W + 200), y: Math.random() * H, len: 14 + Math.random() * 22, v: 520 + Math.random() * 420 }));
-  flakes = kind === 'snow' ? Array.from({ length: n }, () => ({ x: Math.random() * W, y: Math.random() * H, r: 1 + Math.random() * 2.2, v: 20 + Math.random() * 40, ph: Math.random() * 6.28 })) : [];
-}
-
-const rgba = (c, a) => `rgba(${Math.round(c[0])},${Math.round(c[1])},${Math.round(c[2])},${a})`;
-
-function drawOrb(x, y, r, c, a) {
-  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-  g.addColorStop(0, rgba(c, a));
-  g.addColorStop(0.55, rgba(c, a * 0.35));
-  g.addColorStop(1, rgba(c, 0));
-  ctx.fillStyle = g;
-  ctx.fillRect(x - r, y - r, r * 2, r * 2);
-}
-
-function followHalo(rect) {
-  // posição suavizada do halo: a luz que fica atrás da capa/pôster em foco
-  if (!rect) { halo.a += (0 - halo.a) * 0.05; return; }
-  const tx = (rect.left + rect.width / 2) / W, ty = (rect.top + rect.height / 2) / H;
-  halo.x += (tx - halo.x) * 0.08; halo.y += (ty - halo.y) * 0.08; halo.a += (1 - halo.a) * 0.05;
-}
-
-function frame(dt, time) {
-  // suaviza cores e números em direção ao alvo (~2,5 s)
-  const k = reduceMotion ? 1 : 1 - Math.exp(-dt / 0.9);
-  for (const key of Object.keys(target)) {
-    if (Array.isArray(target[key])) for (let i = 0; i < 3; i++) cur[key][i] += (target[key][i] - cur[key][i]) * k;
-    else cur[key] += (target[key] - cur[key]) * k;
-  }
-  tt += dt * cur.speed;
-
-  const el = focus === 'music' ? $('cover') : focus === 'film' ? $('poster') : null;
-  followHalo(el && !el.closest('[hidden]') ? el.getBoundingClientRect() : null);
-
-  ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = rgba(cur.ground, 1);
-  ctx.fillRect(0, 0, W, H);
-
-  const big = Math.max(W, H);
-  const breathe = 1 + 0.06 * Math.sin(tt * 0.6);
-  [cur.orb1, cur.orb2, cur.orb3].forEach((c, i) => {
-    const o = orbSpec[i];
-    const x = W * (0.5 + o.ax * Math.cos(tt * o.fx * 6.28 + o.px));
-    const y = H * (0.5 + o.ay * Math.sin(tt * o.fy * 6.28 + o.py));
-    drawOrb(x, y, big * o.r * breathe, c, cur.orbA);
-  });
-
-  if (halo.a > 0.01) drawOrb(halo.x * W, halo.y * H, big * 0.34, cur.orb1, cur.orbA * 0.9 * halo.a);
-
-  // sol de dia, lua de noite: acompanham a hora e descem ao horizonte
-  const now = new Date();
-  const hr = now.getHours() + now.getMinutes() / 60;
-  const day = hr >= 6 && hr < 18;
-  const p = (day ? hr - 6 : (hr >= 18 ? hr - 18 : hr + 6)) / 12;
-  const arc = Math.sin(Math.PI * p);
-  const fade = clamp(arc / 0.14, 0, 1);
-  const cloud = MUTED.has(weatherState?.category) ? 0.5 : 1;
-  drawOrb(W * (0.08 + 0.84 * p), H * (0.8 - 0.58 * arc), big * (day ? 0.2 : 0.11), cur.sun, cur.sunA * fade * cloud);
-
-  if (cur.stars > 0.02) {
-    ctx.fillStyle = '#fff';
-    for (const s of starsPts) {
-      ctx.globalAlpha = cur.stars * (0.2 + 0.55 * (0.5 + 0.5 * Math.sin(time * s.sp + s.ph)));
-      ctx.beginPath(); ctx.arc(s.x * W, s.y * H, s.r, 0, 6.283); ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  const cat = weatherState?.category;
-  const kind = PRECIP.has(cat) ? cat : '';
-  if (kind !== particleKind) seedParticles(kind);
-  if (kind === 'snow') {
-    ctx.fillStyle = rgba([255, 255, 255], 0.7);
-    for (const f of flakes) {
-      f.y += f.v * dt; f.x += Math.sin(time * 0.6 + f.ph) * 12 * dt;
-      if (f.y > H + 4) { f.y = -4; f.x = Math.random() * W; }
-      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.283); ctx.fill();
-    }
-  } else if (kind) {
-    ctx.strokeStyle = rgba(cur.sun.map(() => 255), kind === 'drizzle' ? 0.12 : 0.2);
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    for (const r of rain) {
-      r.y += r.v * dt; r.x -= r.v * 0.16 * dt;
-      if (r.y > H + r.len) { r.y = -r.len; r.x = Math.random() * (W + 200); }
-      ctx.moveTo(r.x, r.y); ctx.lineTo(r.x + r.len * 0.16, r.y - r.len);
-    }
-    ctx.stroke();
-    if (kind === 'storm') {
-      nextBolt -= dt;
-      if (nextBolt <= 0) { lightning = 1; nextBolt = 6 + Math.random() * 9; }
-      if (lightning > 0.01) {
-        ctx.fillStyle = rgba([255, 255, 255], lightning * 0.16);
-        ctx.fillRect(0, 0, W, H);
-        lightning *= Math.exp(-dt * 5);
-      }
-    }
-  }
-
-  if (cat === 'fog') { ctx.fillStyle = rgba(cur.ground, 0.35); ctx.fillRect(0, 0, W, H); }
-
-  if (cur.cinema > 0.01) {
-    const g = ctx.createRadialGradient(W / 2, H / 2, big * 0.2, W / 2, H / 2, big * 0.75);
-    g.addColorStop(0, 'rgba(0,0,0,0)');
-    g.addColorStop(1, `rgba(0,0,0,${0.55 * cur.cinema})`);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-  }
-}
-
-let last = 0;
-let raf = 0;
-function loop(ts) {
-  raf = requestAnimationFrame(loop);
-  if (ts - last < 32) return; // ~30 quadros por segundo bastam para algo tão lento
-  const dt = Math.min(0.1, (ts - last) / 1000 || 0.033);
-  last = ts;
-  frame(dt, ts / 1000);
-}
-
-function drawOnce() { if (W) frame(0.016, performance.now() / 1000); }
-
+/* O fundo (sky.js): capa/pôster desfocado com música ou filme; céu de verdade só com a hora. */
 function startSky() {
-  resize();
-  addEventListener('resize', resize);
-  if (reduceMotion) { drawOnce(); setInterval(drawOnce, 30_000); return; }
-  raf = requestAnimationFrame(loop);
-  document.addEventListener('visibilitychange', () => {
-    cancelAnimationFrame(raf);
-    if (!document.hidden) { last = 0; raf = requestAnimationFrame(loop); }
-  });
+  sky = createSky($('sky'), () => ({ focus, now: new Date(), weather: weatherState, backdrops, theme, south }), { reduceMotion });
+  sky.start();
 }
 
 /* ============================================================ hora e clima */
@@ -485,7 +263,8 @@ function renderWeather(res) {
   weatherEl.removeAttribute('title');
   if (res.status === 'ok') {
     const w = res.data;
-    weatherState = { category: w.category, isDay: w.isDay };
+    const dec = (iso) => (iso ? Number(iso.slice(11, 13)) + Number(iso.slice(14, 16)) / 60 : null);
+    weatherState = { category: w.category, isDay: w.isDay, sunrise: dec(w.sunrise), sunset: dec(w.sunset) };
     const hm = (iso) => (iso ? iso.slice(11, 16) : '');
     const sun = w.sunrise && w.sunset ? `nascer ${hm(w.sunrise)} · pôr do sol ${hm(w.sunset)}` : '';
     weatherEl.append(
@@ -525,10 +304,11 @@ const changed = (key, value) => {
 function setImage(box, item, key) {
   const old = [...box.children];
   const initial = () => h('span', { class: 'initial', text: (item.title || '?').trim().charAt(0).toUpperCase() });
-  if (!item.image) { box.replaceChildren(initial()); palettes[key] = null; retheme(); return; }
+  if (!item.image) { box.replaceChildren(initial()); palettes[key] = null; backdrops[key] = null; retheme(); return; }
   const img = h('img', { alt: '', decoding: 'async' });
   img.addEventListener('load', () => {
     palettes[key] = extractPalette(img);
+    backdrops[key] = createBackdrop(img);
     retheme();
     setTimeout(() => old.forEach((o) => o.remove()), 1300);
   }, { once: true });
@@ -536,6 +316,7 @@ function setImage(box, item, key) {
     img.remove();
     box.replaceChildren(initial());
     palettes[key] = null;
+    backdrops[key] = null;
     retheme();
   }, { once: true });
   img.src = proxy(item.image);
@@ -557,7 +338,7 @@ function merge(providers) {
 
 function renderTrack(track, live) {
   trackEl.hidden = !track;
-  if (!track) { palettes.music = null; return; }
+  if (!track) { palettes.music = null; backdrops.music = null; return; }
   if (changed('trackImg', [track.image, track.title])) setImage($('cover'), track, 'music');
   if (changed('trackText', [track.title, track.subtitle, track.meta, track.url, live])) {
     setLink(trackEl, track);
@@ -573,7 +354,7 @@ function renderTrack(track, live) {
 
 function renderFilm(film) {
   filmEl.hidden = !film;
-  if (!film) { palettes.film = null; return; }
+  if (!film) { palettes.film = null; backdrops.film = null; return; }
   if (changed('filmImg', [film.image, film.title])) setImage($('poster'), film, 'film');
   if (changed('filmText', [film.title, film.subtitle, film.meta, film.rating, film.liked, film.rewatch, film.at, film.url])) {
     setLink(filmEl, film);
