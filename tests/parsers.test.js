@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFeed } from '../providers/letterboxd.js';
-import { normalizeData, sign } from '../providers/lastfm.js';
 import { describeCode } from '../providers/weather.js';
 import { isAllowedImage } from '../lib/images.js';
 import { createCache } from '../lib/cache.js';
@@ -58,40 +57,6 @@ test('letterboxd: ignora listas, ordena por data assistida e extrai campos', () 
   assert.equal(pd.url, 'https://letterboxd.com/u/film/perfect-days/');
 });
 
-test('last.fm: separa o que toca agora e ignora a imagem padrão', () => {
-  const img = (hash) => [
-    { size: 'small', '#text': `https://lastfm.freetls.fastly.net/i/u/34s/${hash}.png` },
-    { size: 'extralarge', '#text': `https://lastfm.freetls.fastly.net/i/u/300x300/${hash}.jpg` },
-  ];
-  const data = normalizeData({
-    recent: {
-      recenttracks: {
-        track: [
-          { name: 'A', artist: { '#text': 'Art 1' }, album: { '#text': 'Alb 1' }, image: img('abc123'), url: 'https://www.last.fm/a', '@attr': { nowplaying: 'true' } },
-          { name: 'B', artist: { '#text': 'Art 2' }, album: { '#text': '' }, image: img('2a96cbd8b46e442fc41c2b86b821562f'), url: 'https://www.last.fm/b', date: { uts: '1766000000' } },
-        ],
-      },
-    },
-    artists: { topartists: { artist: { name: 'Solo', playcount: '42', url: 'https://www.last.fm/music/Solo' } } },
-    albums: { topalbums: { album: [{ name: 'Disco', artist: { name: 'Solo' }, playcount: '9', image: img('def456') }] } },
-  });
-  assert.equal(data.now.title, 'A');
-  assert.equal(data.now.live, true);
-  assert.equal(data.now.imageHD, 'https://lastfm.freetls.fastly.net/i/u/600x600/abc123.jpg');
-  assert.equal(data.recent.length, 1);
-  assert.equal(data.recent[0].image, null); // placeholder descartado
-  assert.equal(data.recent[0].at, new Date(1766000000 * 1000).toISOString());
-  assert.equal(data.top[0].title, 'Solo'); // objeto único vira lista
-  assert.equal(data.highlights[0].subtitle, 'Solo');
-});
-
-test('last.fm: assinatura ignora "format" e ordena os parâmetros', () => {
-  const a = sign({ method: 'auth.getSession', api_key: 'k', token: 't', format: 'json' }, 's');
-  const b = sign({ token: 't', api_key: 'k', method: 'auth.getSession' }, 's');
-  assert.equal(a, b);
-  assert.match(a, /^[0-9a-f]{32}$/);
-});
-
 test('clima: códigos WMO viram categorias', () => {
   assert.equal(describeCode(0).category, 'clear');
   assert.equal(describeCode(63).category, 'rain');
@@ -100,7 +65,7 @@ test('clima: códigos WMO viram categorias', () => {
 });
 
 test('proxy de imagens: só HTTPS e só hosts permitidos', () => {
-  assert.ok(isAllowedImage('https://lastfm.freetls.fastly.net/i/u/300x300/a.jpg'));
+  assert.ok(isAllowedImage('https://i.scdn.co/image/abc123'));
   assert.ok(isAllowedImage('https://a.ltrbxd.com/resized/film-poster/x.jpg'));
   assert.equal(isAllowedImage('http://a.ltrbxd.com/x.jpg'), null);
   assert.equal(isAllowedImage('https://evil.com/a.jpg'), null);

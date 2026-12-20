@@ -36,7 +36,7 @@ const get = (path, init) => fetch(BASE + path, { redirect: 'manual', ...init });
 
 test('api: sem contas configuradas, cada provedor diz o que falta (sem dados inventados)', async () => {
   const j = await (await get('/api/atmosphere')).json();
-  assert.deepEqual(j.providers.map((p) => p.id), ['lastfm', 'spotify', 'letterboxd', 'goodreads']);
+  assert.deepEqual(j.providers.map((p) => p.id), ['spotify', 'letterboxd']);
   for (const p of j.providers) {
     assert.equal(p.status, 'not_configured', p.id);
     assert.ok(p.setup, p.id);
@@ -73,14 +73,14 @@ test('auth: start redireciona ao Spotify com PKCE e cookie assinado; callback ex
   assert.equal((await get(`/auth/spotify/callback?code=x&state=${state}`)).headers.get('location'), bad);
   assert.equal((await get('/auth/spotify/callback?code=x&state=forjado', { headers: { cookie } })).headers.get('location'), bad);
   assert.equal((await get(`/auth/spotify/callback?code=x&state=${state}`, { headers: { cookie: cookie.slice(0, -2) + 'xx' } })).headers.get('location'), bad);
-  assert.equal((await get(`/auth/lastfm/callback?token=x&state=${state}`, { headers: { cookie } })).headers.get('location'), '/?auth_error=lastfm');
+  assert.equal((await get(`/auth/letterboxd/callback?token=x&state=${state}`, { headers: { cookie } })).status, 404); // provedor sem login
   // cookie e state válidos, mas o usuário negou no Spotify → erro público e cookie apagado
   const denied = await get(`/auth/spotify/callback?error=access_denied&state=${state}`, { headers: { cookie } });
   assert.equal(denied.headers.get('location'), bad);
   assert.match(denied.headers.get('set-cookie'), /Max-Age=0/);
 });
 
-test('proxy de imagens: só HTTPS e só hosts permitidos (inclui Spotify e Goodreads)', async () => {
+test('proxy de imagens: só HTTPS e só hosts permitidos (inclui Spotify)', async () => {
   for (const bad of ['http://i.scdn.co/a.jpg', 'https://evil.example/a.jpg', 'https://i.scdn.co.evil.example/a.jpg', 'file:///etc/passwd']) {
     assert.equal((await get('/img?u=' + encodeURIComponent(bad))).status, 400, bad);
   }

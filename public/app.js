@@ -1,5 +1,3 @@
-import { createSky } from './sky.js';
-
 /* ============================================================ utilidades */
 
 const root = document.documentElement;
@@ -97,44 +95,68 @@ function monthLabel(at) {
   return Number.isNaN(d.getTime()) ? '' : fmtMonth.format(d);
 }
 
-const when = (item) => (item.at ? (/^\d{4}-\d{2}-\d{2}$/.test(item.at) ? dayLabel(item.at) : relative(item.at)) : '');
+const isDateOnly = (at) => /^\d{4}-\d{2}-\d{2}$/.test(at);
+const when = (item) => (item.at ? (isDateOnly(item.at) ? dayLabel(item.at) : relative(item.at)) : '');
 const stars = (r) => '★'.repeat(Math.floor(r)) + (r - Math.floor(r) >= 0.5 ? '½' : '');
 
 /** Texto que se atualiza sozinho ("há 3 min"). */
-function whenEl(item) {
-  if (!item.at || /^\d{4}-\d{2}-\d{2}$/.test(item.at)) return document.createTextNode(when(item));
-  return h('span', { class: 'rel', 'data-at': item.at, text: relative(item.at) });
+function whenEl(item, cls = '') {
+  if (!item.at || isDateOnly(item.at)) return h('span', { class: cls, text: when(item) });
+  return h('span', { class: `rel ${cls}`.trim(), 'data-at': item.at, text: relative(item.at) });
 }
 
 function refreshRelative() {
   for (const el of document.querySelectorAll('.rel[data-at]')) el.textContent = relative(el.dataset.at);
 }
 
-/* ============================================================ cor e atmosfera */
+/* ============================================================ cor: papel, tinta e capa */
 
+/*
+ * A página tem três cores: papel (--ground), tinta (--ink) e a cor da capa (--accent).
+ * Com uma capa tocando, o matiz do papel vem dela, bem dessaturado; só o bloco atrás da
+ * capa e os destaques usam a cor com força. Sem capa, o matiz segue a hora do dia e o clima.
+ * Claro ou escuro segue a preferência do sistema.
+ */
+
+const darkMQ = matchMedia('(prefers-color-scheme: dark)');
+const themeMeta = document.querySelector('meta[name="theme-color"]');
 let coverTinted = false;
+let palette = null; // { h, s } — matiz 0–360, saturação 0–1
 let weatherState = null; // { category, isDay }
 
-function setTint(c1, c2) {
-  root.style.setProperty('--tint', c1);
-  root.style.setProperty('--tint2', c2);
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+function applyPalette({ h: hue, s }) {
+  palette = { h: hue, s };
+  const dark = darkMQ.matches;
+  const hh = Math.round(hue);
+  const sg = Math.round(clamp(6 + s * 22, 6, 26));
+  const sa = Math.round(clamp(s * 100, 42, 80));
+  const ground = dark ? `hsl(${hh} ${sg}% 9%)` : `hsl(${hh} ${sg}% 88%)`;
+  const ink = dark ? `hsl(${hh} 18% 92%)` : `hsl(${hh} 30% 9%)`;
+  const accent = dark ? `hsl(${hh} ${sa}% 52%)` : `hsl(${hh} ${sa}% 48%)`;
+  root.style.setProperty('--ground', ground);
+  root.style.setProperty('--ink', ink);
+  root.style.setProperty('--accent', accent);
+  themeMeta?.setAttribute('content', ground);
 }
 
 function ambientTint() {
   const d = new Date();
   const hr = d.getHours() + d.getMinutes() / 60;
-  let hue, sat, light;
-  if (hr < 5) [hue, sat, light] = [235, 38, 24];
-  else if (hr < 8) [hue, sat, light] = [16, 56, 40];
-  else if (hr < 16) [hue, sat, light] = [205, 46, 38];
-  else if (hr < 19) [hue, sat, light] = [24, 62, 40];
-  else if (hr < 21.5) [hue, sat, light] = [285, 38, 32];
-  else [hue, sat, light] = [238, 38, 24];
+  let hue, s;
+  if (hr < 5) [hue, s] = [235, 0.3];
+  else if (hr < 8) [hue, s] = [16, 0.55];
+  else if (hr < 16) [hue, s] = [205, 0.4];
+  else if (hr < 19) [hue, s] = [24, 0.6];
+  else if (hr < 21.5) [hue, s] = [285, 0.35];
+  else [hue, s] = [238, 0.3];
   const c = weatherState?.category;
-  if (c === 'rain' || c === 'storm' || c === 'drizzle' || c === 'fog' || c === 'clouds') sat *= 0.55;
-  if (c === 'snow') light += 8;
-  setTint(`hsl(${hue} ${sat}% ${light}%)`, `hsl(${(hue + 38) % 360} ${sat * 0.8}% ${light * 0.7}%)`);
+  if (c === 'rain' || c === 'storm' || c === 'drizzle' || c === 'fog' || c === 'clouds') s *= 0.55;
+  applyPalette({ h: hue, s });
 }
+
+darkMQ.addEventListener('change', () => (palette ? applyPalette(palette) : ambientTint()));
 
 function rgbToHsl(r, g, b) {
   r /= 255; g /= 255; b /= 255;
@@ -147,7 +169,7 @@ function rgbToHsl(r, g, b) {
   return [hh, s, l];
 }
 
-/** Cor dominante da capa (ponderada por saturação) → tinge toda a página. */
+/** Cor dominante da capa (ponderada por saturação) → define o matiz da página. */
 function tintFromImage(img) {
   try {
     const size = 24;
@@ -165,10 +187,8 @@ function tintFromImage(img) {
       const weight = 0.15 + sat * sat * 3 * (lum > 0.08 && lum < 0.95 ? 1 : 0.2);
       r += d[i] * weight; g += d[i + 1] * weight; b += d[i + 2] * weight; w += weight;
     }
-    const [hue, s0, l0] = rgbToHsl(r / w, g / w, b / w);
-    const s = Math.min(Math.max(s0 * 1.1, 0.35), 0.82);
-    const l = Math.min(Math.max(l0, 0.36), 0.56);
-    setTint(`hsl(${hue.toFixed(0)} ${(s * 100).toFixed(0)}% ${(l * 100).toFixed(0)}%)`, `hsl(${((hue + 40) % 360).toFixed(0)} ${(s * 80).toFixed(0)}% ${(l * 70).toFixed(0)}%)`);
+    const [hue, s0] = rgbToHsl(r / w, g / w, b / w);
+    applyPalette({ h: hue, s: clamp(s0 * 1.1, 0.3, 0.85) });
     coverTinted = true;
   } catch {
     coverTinted = false; // canvas bloqueado: segue com a cor ambiente
@@ -179,6 +199,16 @@ function tintFromImage(img) {
 
 const sections = new Map(); // id -> { el, navLink }
 
+const current = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    for (const [id, s] of sections) {
+      if (id === e.target.id) s.navLink.setAttribute('aria-current', 'true');
+      else s.navLink.removeAttribute('aria-current');
+    }
+  }
+}, { rootMargin: '-40% 0px -55% 0px' });
+
 function ensureScene(id, label, build) {
   if (sections.has(id)) return sections.get(id);
   const el = build();
@@ -186,6 +216,7 @@ function ensureScene(id, label, build) {
   const navLink = h('a', { href: `#${id}`, text: label });
   scenesEl.append(el);
   navEl.append(navLink);
+  current.observe(el);
   const entry = { el, navLink };
   sections.set(id, entry);
   return entry;
@@ -199,69 +230,26 @@ function setSceneVisible(entry, visible) {
 function noteLines(providers) {
   const out = [];
   for (const p of providers) {
-    if (p.status === 'not_configured') out.push(h('p', { class: 'note' }, h('b', { text: p.name }), ' — ', p.setup));
-    else if (p.status === 'error') out.push(h('p', { class: 'note', role: 'status' }, h('b', { text: p.name }), ` — ${p.error?.message || 'indisponível no momento.'}`));
-    else if (p.status === 'empty') out.push(h('p', { class: 'note' }, h('b', { text: p.name }), ' — nada por aqui ainda.'));
-    else if (p.stale) out.push(h('p', { class: 'note' }, h('b', { text: p.name }), ' — mostrando dados anteriores; o serviço não respondeu agora.'));
+    if (p.status === 'not_configured') out.push(h('p', { class: 'note' }, h('b', { text: p.name }), ' ', p.setup));
+    else if (p.status === 'error') out.push(h('p', { class: 'note', role: 'status' }, h('b', { text: p.name }), ` ${p.error?.message || 'Indisponível no momento.'}`));
+    else if (p.status === 'empty') out.push(h('p', { class: 'note' }, h('b', { text: p.name }), ' Nada por aqui ainda.'));
+    else if (p.stale) out.push(h('p', { class: 'note' }, h('b', { text: p.name }), ' Mostrando dados anteriores; o serviço não respondeu agora.'));
   }
   return out;
 }
 
-/** Chave de comparação: sem acentos, sem "(Remastered)", sem " - Live", só letras e números. */
-const norm = (str) =>
-  String(str || '')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/\s[-–—]\s.*$/, '')
-    .replace(/[(\[].*?[)\]]/g, '')
-    .replace(/[^a-z0-9]+/g, '');
-
-const DUP_WINDOW = 15 * 60_000; // Last.fm marca o início da faixa; o Spotify, o fim
-
-/** Várias fontes de áudio contam a mesma audição (o Last.fm registra o Spotify): junta, sem repetir. */
-function dedupeRecent(list) {
-  const kept = [];
-  for (const it of list) {
-    const key = `${norm(it.title)}|${norm(it.subtitle.split(',')[0])}`;
-    const t = Date.parse(it.at || '') || 0;
-    const twin = kept.find((k) => k._key === key && Math.abs(k._t - t) < DUP_WINDOW);
-    if (twin) {
-      twin.image ||= it.image;
-      twin.imageHD ||= it.imageHD;
-      twin.url ||= it.url;
-      continue;
-    }
-    kept.push({ ...it, _key: key, _t: t });
-  }
-  return kept.map(({ _key, _t, ...rest }) => rest);
+function folio(left, right) {
+  return h('div', { class: 'folio' }, h('h2', { text: left }), right || null);
 }
 
-function dedupeBy(list, keyFn) {
-  const byKey = new Map();
-  for (const it of list) {
-    const k = keyFn(it);
-    const prev = byKey.get(k);
-    if (!prev) byKey.set(k, { ...it });
-    else {
-      prev.image ||= it.image; // ex.: foto do artista vinda do Spotify
-      prev.imageHD ||= it.imageHD;
-      prev.url ||= it.url;
-    }
-  }
-  return [...byKey.values()];
-}
-
-function merge(providers, { dedupe = false } = {}) {
+function merge(providers) {
   const live = providers.filter((p) => p.data);
   const byAt = (a, b) => (b.at || '').localeCompare(a.at || '');
-  const recent = live.flatMap((p) => p.data.recent || []).sort(byAt);
-  const top = live.flatMap((p) => p.data.top || []);
-  const highlights = live.flatMap((p) => p.data.highlights || []);
   return {
     now: live.map((p) => p.data.now).find(Boolean) || null,
-    recent: dedupe ? dedupeRecent(recent) : recent,
-    top: dedupe ? dedupeBy(top, (a) => norm(a.title)).slice(0, 8) : top,
-    highlights: dedupe ? dedupeBy(highlights, (a) => `${norm(a.title)}|${norm(a.subtitle.split(',')[0])}`).slice(0, 12) : highlights,
+    recent: live.flatMap((p) => p.data.recent || []).sort(byAt),
+    top: live.flatMap((p) => p.data.top || []),
+    highlights: live.flatMap((p) => p.data.highlights || []),
     topLabel: live.map((p) => p.data.topLabel).find(Boolean) || '',
   };
 }
@@ -277,21 +265,27 @@ function changed(key, value) {
 /* ============================================================ cena 1: agora */
 
 const clockEl = h('div', { class: 'clock', 'aria-hidden': 'true' });
-const hhEl = h('span');
-const mmEl = h('span');
-clockEl.append(hhEl, h('span', { class: 'colon', text: ':' }), mmEl);
-const dateEl = h('div', { class: 'date' });
+const dateEl = document.getElementById('dateline');
 const weatherEl = h('div', { class: 'weather', 'aria-live': 'polite' });
-const recordEl = h('div', { class: 'record record--empty', 'aria-hidden': 'true' });
-const nowEl = h('div', { class: 'now', 'aria-live': 'polite' });
-const trailEl = h('div', { class: 'trail' });
-const trailCap = h('p', { class: 'trail-cap', 'aria-hidden': 'true' });
+const recordEl = h('div', { class: 'record', 'aria-hidden': 'true' });
+const coverEl = h('div', { class: 'cover cover--empty' }, h('div', { class: 'cover__block', 'aria-hidden': 'true' }), recordEl);
+const statusEl = h('p', { class: 'status' });
+const titleEl = h('h1', { class: 'title' });
+const albumEl = h('p', { class: 'album' });
+const artistEl = h('p', { class: 'artist artist--empty', text: 'silêncio' });
+const stripEl = h('div', { class: 'strip' });
 const notesAudio = h('div', { class: 'notes' });
+const recentWrap = h('div', { class: 'recent' }, folio('Antes disso'), stripEl);
 
 ensureScene('agora', 'Agora', () =>
-  h('section', { class: 'scene hero', 'aria-label': 'Agora' },
-    h('div', { class: 'hero__time' }, clockEl, dateEl, weatherEl),
-    h('div', { class: 'hero__sound' }, recordEl, nowEl, trailEl, trailCap, notesAudio)));
+  h('section', { class: 'agora', 'aria-label': 'Agora' },
+    h('div', { class: 'agora__top' },
+      h('div', { class: 'agora__text' },
+        h('div', { class: 'agora__now', 'aria-live': 'polite' }, statusEl, titleEl, albumEl, notesAudio),
+        h('div', { class: 'agora__margin' }, clockEl, weatherEl)),
+      coverEl),
+    artistEl,
+    recentWrap));
 
 let lastMinute = '';
 function tickClock() {
@@ -299,14 +293,48 @@ function tickClock() {
   const [hh, mm] = fmtClock.format(now).split(':');
   if (`${hh}:${mm}` !== lastMinute) {
     lastMinute = `${hh}:${mm}`;
-    hhEl.textContent = hh;
-    mmEl.textContent = mm;
-    dateEl.textContent = fmtDate.format(now);
+    clockEl.textContent = `${hh}:${mm}`;
     clockEl.setAttribute('title', `${hh}:${mm}`);
+    dateEl.textContent = fmtDate.format(now);
     if (!coverTinted) ambientTint();
     refreshRelative();
   }
 }
+
+/**
+ * Tamanho do nome do artista: o maior que cabe em uma linha; senão, em duas;
+ * senão, reduz. Estima a largura pela média de ~0,36em por letra (Archivo condensada).
+ */
+let artistName = '';
+function fitArtist(name) {
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const avail = vw * 0.92;
+  const words = String(name).trim().split(/\s+/);
+  const base = (lines) => clamp(Math.min(vw * 0.19, (vh * 0.34) / lines), 72, 304);
+  const wraps = (cap) => {
+    if (words.some((w) => w.length > cap)) return Infinity;
+    let lines = 1, cur = 0;
+    for (const w of words) {
+      const add = cur ? w.length + 1 : w.length;
+      if (cur + add > cap) { lines += 1; cur = w.length; } else cur += add;
+    }
+    return lines;
+  };
+  for (const [lines, fit] of [[1, 1], [2, 1], [2, 0.85], [2, 0.7], [2, 0.56], [2, 0.45], [2, 0.36]]) {
+    const size = base(lines) * fit;
+    if (wraps(Math.floor(avail / (0.36 * size))) <= lines) return { fit, lines };
+  }
+  return { fit: 0.3, lines: 2 };
+}
+
+function setArtist(name) {
+  artistName = name;
+  const { fit, lines } = fitArtist(name);
+  artistEl.style.setProperty('--fit', fit);
+  artistEl.style.setProperty('--lines', lines);
+}
+
+window.addEventListener('resize', () => { if (artistName) setArtist(artistName); });
 
 function renderNow(m, providers) {
   const track = m.now || m.recent[0] || null;
@@ -316,17 +344,15 @@ function renderNow(m, providers) {
     const olds = [...recordEl.querySelectorAll('.art')];
     olds.forEach((o) => {
       o.classList.add('art--leave');
-      setTimeout(() => o.remove(), 1700);
+      setTimeout(() => o.remove(), 1100);
     });
-    recordEl.classList.toggle('record--empty', !track);
+    coverEl.classList.toggle('cover--empty', !track);
     if (track) {
       const el = art(track, { hd: true, cls: 'art--enter', alt: track.meta ? `Capa de ${track.meta}` : `Capa de ${track.title}` });
       recordEl.append(el);
       coverTinted = false;
-      if (el.tagName === 'IMG') {
-        el.addEventListener('load', () => tintFromImage(el), { once: true });
-      }
-      document.title = live ? `♪ ${track.title} — ${track.subtitle} · Atmosphere` : 'Atmosphere';
+      if (el.tagName === 'IMG') el.addEventListener('load', () => tintFromImage(el), { once: true });
+      document.title = live ? `♪ ${track.title}, ${track.subtitle} · Atmosphere` : 'Atmosphere';
     } else {
       document.title = 'Atmosphere';
       if (!coverTinted) ambientTint();
@@ -334,70 +360,83 @@ function renderNow(m, providers) {
   }
 
   if (changed('nowText', track && [track.title, track.subtitle, track.meta, live, track.at])) {
-    nowEl.replaceChildren();
+    statusEl.replaceChildren();
+    titleEl.replaceChildren();
+    albumEl.replaceChildren();
     if (track) {
-      put(nowEl,
-        h('p', { class: 'label' },
-          h('span', { class: live ? 'dot dot--live' : 'dot', 'aria-hidden': 'true' }),
-          live ? 'Ouvindo agora' : ['Ouvido por último · ', whenEl(track)]),
-        h('h1', { class: 'now__title' }, link(track, {}, track.title)),
-        h('p', { class: 'now__artist', text: track.subtitle }),
-        track.meta ? h('p', { class: 'now__album', text: track.meta }) : null);
+      statusEl.className = live ? 'status status--live' : 'status';
+      put(statusEl, live ? 'Ouvindo agora' : ['Ouvido por último, ', whenEl(track)]);
+      put(titleEl, link(track, {}, track.title));
+      albumEl.textContent = track.meta || '';
+      artistEl.textContent = track.subtitle;
+      artistEl.className = 'artist';
+      setArtist(track.subtitle);
+    } else {
+      statusEl.className = 'status';
+      statusEl.textContent = 'Nada tocando por enquanto';
+      artistEl.textContent = 'silêncio';
+      artistEl.className = 'artist artist--empty';
+      artistName = '';
+      artistEl.style.removeProperty('--fit');
+      artistEl.style.removeProperty('--lines');
     }
   }
 
-  const trailItems = m.recent.filter((t) => t !== track).slice(0, 14);
-  if (changed('trail', trailItems.map((t) => [t.title, t.subtitle, t.at]))) {
-    trailEl.replaceChildren(...trailItems.map((t, i) =>
-      link(t, {
-        vars: { '--i': i },
-        'aria-label': `${t.title}, ${t.subtitle}`,
-        onmouseenter: () => { trailCap.textContent = `${t.title} · ${t.subtitle} · ${when(t)}`; },
-        onfocus: () => { trailCap.textContent = `${t.title} · ${t.subtitle} · ${when(t)}`; },
-        onmouseleave: () => { trailCap.textContent = ''; },
-        onblur: () => { trailCap.textContent = ''; },
-      }, art(t, { alt: '' }))));
+  const items = m.recent.filter((t) => t !== track).slice(0, 14);
+  if (changed('trail', items.map((t) => [t.title, t.subtitle, t.at, t.image]))) {
+    stripEl.replaceChildren(...items.map((t) =>
+      link(t, { class: 'rec', 'aria-label': `${t.title}, ${t.subtitle}, ${when(t)}` },
+        art(t, { alt: '' }),
+        h('span', { class: 'rec__t', text: t.title }),
+        h('span', { class: 'rec__a', text: t.subtitle }),
+        whenEl(t, 'rec__w'))));
   }
+  recentWrap.hidden = items.length === 0;
 
   notesAudio.replaceChildren(...noteLines(providers));
 }
 
 /* ============================================================ cena 2: som */
 
-const artistsEl = h('div', { class: 'artists' });
-const clusterEl = h('div', { class: 'cluster' });
-const clusterCap = h('p', { class: 'cap', 'aria-hidden': 'true' });
-const topLabelEl = h('p', { class: 'label' });
-const portraitEl = h('div', { class: 'portrait', 'aria-hidden': 'true' });
+const topLabelEl = h('p');
+const artistsEl = h('ol', { class: 'artists' });
+const portraitImg = h('img', { class: 'portrait__img', alt: '', decoding: 'async', hidden: true });
+const portraitIni = h('span', { class: 'portrait__ini', 'aria-hidden': 'true' });
+const portraitEl = h('figure', { class: 'portrait', 'aria-hidden': 'true' }, portraitImg, portraitIni);
+const mosaicEl = h('div', { class: 'mosaic__grid' });
+let portraitDefault = null;
+let portraitKey = '';
+
+portraitImg.addEventListener('error', () => {
+  portraitImg.hidden = true;
+  portraitIni.textContent = portraitIni.dataset.initial || '';
+});
 
 function showPortrait(a) {
-  if (!a?.image) { portraitEl.classList.remove('on'); return; }
-  portraitEl.style.setProperty('--portrait', `url("${proxy(a.imageHD || a.image)}")`);
-  portraitEl.classList.add('on');
+  const artist = a || portraitDefault;
+  if (!artist) return;
+  const key = `${artist.title}|${artist.image}`;
+  if (key === portraitKey) return;
+  portraitKey = key;
+  portraitIni.dataset.initial = (artist.title || '?').trim().charAt(0).toUpperCase();
+  if (artist.image) {
+    portraitIni.textContent = '';
+    portraitImg.hidden = false;
+    portraitImg.classList.remove('wipe');
+    void portraitImg.offsetWidth; // reinicia a animação
+    portraitImg.classList.add('wipe');
+    portraitImg.src = proxy(artist.imageHD || artist.image);
+  } else {
+    portraitImg.hidden = true;
+    portraitIni.textContent = portraitIni.dataset.initial;
+  }
 }
 
 const soundScene = ensureScene('som', 'Som', () =>
-  h('section', { class: 'scene scene--sound', 'aria-label': 'Som' },
-    portraitEl,
-    h('div', { class: 'sound' },
-      h('div', {}, topLabelEl, artistsEl),
-      h('div', { class: 'cluster-wrap' }, clusterEl, clusterCap))));
-
-function spiral(n) {
-  const out = [];
-  for (let i = 0; i < n; i++) {
-    const a = i * 2.399963;
-    const rad = Math.sqrt(i / Math.max(n - 1, 1)) * 33;
-    out.push({
-      x: 50 + Math.cos(a) * rad * 1.08,
-      y: 50 + Math.sin(a) * rad,
-      s: 34 - (14 * i) / Math.max(n - 1, 1),
-      r: (((i * 37) % 11) - 5) * 0.8,
-      z: n - i,
-    });
-  }
-  return out;
-}
+  h('section', { class: 'som', 'aria-label': 'Som' },
+    folio('Som', topLabelEl),
+    h('div', { class: 'som__body' }, artistsEl, portraitEl),
+    h('div', { class: 'mosaic' }, folio('Discos'), mosaicEl)));
 
 function renderSound(m) {
   const has = m.top.length > 0 || m.highlights.length > 0;
@@ -406,89 +445,84 @@ function renderSound(m) {
 
   if (changed('top', m.top.map((a) => [a.title, a.subtitle, a.image]))) {
     topLabelEl.textContent = m.topLabel;
+    portraitDefault = m.top[0] || null;
+    portraitKey = '';
     artistsEl.replaceChildren(...m.top.map((a, i) =>
-      link(a, {
+      h('li', {}, link(a, {
         vars: { '--i': i },
         onmouseenter: () => showPortrait(a),
         onfocus: () => showPortrait(a),
         onmouseleave: () => showPortrait(null),
         onblur: () => showPortrait(null),
-      }, a.title, h('span', { class: 'n', text: a.subtitle }))));
+      }, a.title, a.subtitle ? h('span', { class: 'gn', text: a.subtitle }) : null))));
+    portraitEl.hidden = !portraitDefault;
+    showPortrait(null);
   }
   if (changed('highlights', m.highlights.map((a) => [a.title, a.subtitle, a.image]))) {
-    const pos = spiral(m.highlights.length);
-    clusterEl.replaceChildren(...m.highlights.map((a, i) => {
-      const cap = `${a.title} · ${a.subtitle}${a.meta ? ` · ${a.meta}` : ''}`;
-      return link(a, {
-        class: 'tile',
-        vars: { '--x': pos[i].x.toFixed(2), '--y': pos[i].y.toFixed(2), '--s': pos[i].s.toFixed(2), '--r': `${pos[i].r.toFixed(2)}deg`, '--z': pos[i].z },
-        'aria-label': cap,
-        onmouseenter: () => { clusterCap.textContent = cap; },
-        onfocus: () => { clusterCap.textContent = cap; },
-        onmouseleave: () => { clusterCap.textContent = ''; },
-        onblur: () => { clusterCap.textContent = ''; },
-      }, art(a, { alt: '' }));
-    }));
+    mosaicEl.replaceChildren(...m.highlights.slice(0, 12).map((a) =>
+      link(a, { class: 'mo', 'aria-label': `${a.title}, ${a.subtitle}${a.meta ? `, ${a.meta}` : ''}` },
+        art(a, { alt: '' }),
+        h('span', { class: 'mo__t', text: a.title }),
+        h('span', { class: 'mo__a', text: a.subtitle }))));
+    mosaicEl.parentElement.hidden = m.highlights.length === 0;
   }
 }
 
-/* ============================================================ cenas de telas / leituras */
+/* ============================================================ cena 3: telas */
 
-const SHELF = {
-  screen: { id: 'telas', label: 'Telas', last: 'Visto por último', now: 'Assistindo agora' },
-  reading: { id: 'leituras', label: 'Leituras', last: 'Lido por último', now: 'Lendo agora' },
-};
-const shelfParts = {};
+const telaEl = h('article', { class: 'tela' });
+const monthsEl = h('div', { class: 'months' });
+const notesScreen = h('div', { class: 'notes' });
 
-function renderShelf(kind, providers) {
-  const cfg = SHELF[kind];
-  if (!shelfParts[kind]) {
-    const parts = { feature: h('div', { class: 'feature' }), field: h('div', { class: 'field' }), cap: h('p', { class: 'cap', 'aria-hidden': 'true' }), notes: h('div', { class: 'notes' }) };
-    parts.scene = ensureScene(cfg.id, cfg.label, () =>
-      h('section', { class: 'scene', 'aria-label': cfg.label },
-        h('div', { class: 'shelf' }, parts.feature, h('div', { class: 'field-wrap' }, parts.field, parts.cap, parts.notes))));
-    shelfParts[kind] = parts;
-  }
-  const parts = shelfParts[kind];
+const screenScene = ensureScene('telas', 'Telas', () =>
+  h('section', { class: 'telas', 'aria-label': 'Telas' }, folio('Telas'), telaEl, monthsEl, notesScreen));
+
+function renderScreens(providers) {
   const m = merge(providers);
   const items = m.now ? [m.now, ...m.recent] : m.recent;
   const first = items[0];
 
-  if (changed(`shelf:${kind}`, items.slice(0, 16).map((i) => [i.title, i.at, i.rating, i.image]))) {
-    parts.feature.replaceChildren();
-    parts.field.replaceChildren();
+  if (changed('screens', items.slice(0, 16).map((i) => [i.title, i.at, i.rating, i.image]))) {
+    telaEl.replaceChildren();
+    monthsEl.replaceChildren();
     if (first) {
-      const facts = [first.subtitle, first.rating ? stars(first.rating) : '', first.liked ? '♥' : '', first.rewatch ? '↺ revisto' : '', when(first)].filter(Boolean).join('  ·  ');
-      put(parts.feature,
-        h('p', { class: 'label', text: m.now ? cfg.now : cfg.last }),
-        link(first, {}, art(first, { alt: `Pôster de ${first.title}` })),
-        h('h2', {}, link(first, {}, first.title)),
-        facts ? h('p', { class: 'facts', text: facts }) : null,
-        first.meta ? h('p', { class: 'excerpt', text: first.meta }) : null);
-      let lastMonth = '';
-      parts.field.append(...items.slice(1, 16).flatMap((it) => {
-        const out = [];
-        const month = monthLabel(it.at);
-        if (month && month !== lastMonth) {
-          lastMonth = month;
-          out.push(h('span', { class: 'month', text: month, 'aria-hidden': 'true' }));
-        }
-        const cap = [it.title, it.subtitle && `(${it.subtitle})`, it.rating ? stars(it.rating) : '', when(it)].filter(Boolean).join(' ');
-        out.push(link(it, {
-          'aria-label': cap,
-          onmouseenter: () => { parts.cap.textContent = cap; },
-          onfocus: () => { parts.cap.textContent = cap; },
-          onmouseleave: () => { parts.cap.textContent = ''; },
-          onblur: () => { parts.cap.textContent = ''; },
-        }, art(it, { alt: '' })));
-        return out;
-      }));
+      const facts = [
+        first.subtitle,
+        first.rating ? stars(first.rating) : '',
+        first.liked ? '♥ curtido' : '',
+        first.rewatch ? '↺ revisto' : '',
+        when(first),
+      ].filter(Boolean);
+      put(telaEl,
+        link(first, { class: 'tela__poster' }, art(first, { alt: `Pôster de ${first.title}` })),
+        h('div', {},
+          h('h2', { class: 'tela__title' }, link(first, {}, first.title)),
+          facts.length ? h('p', { class: 'tela__facts' }, facts.map((f) => h('span', { text: f }))) : null,
+          first.meta ? h('p', { class: 'tela__excerpt', text: first.meta }) : null));
+
+      const groups = [];
+      for (const it of items.slice(1, 16)) {
+        const label = monthLabel(it.at);
+        const last = groups[groups.length - 1];
+        if (last && last.label === label) last.items.push(it);
+        else groups.push({ label, items: [it] });
+      }
+      monthsEl.append(...groups.map((g) =>
+        h('section', { class: 'month' },
+          g.label ? h('h3', { text: g.label }) : null,
+          h('div', { class: 'posters' }, g.items.map((it) => {
+            const cap = [it.title, it.subtitle && `(${it.subtitle})`, it.rating ? stars(it.rating) : '', when(it)].filter(Boolean).join(' ');
+            return link(it, { class: 'poster', 'aria-label': cap },
+              art(it, { alt: '' }),
+              h('span', { class: 'poster__t', text: it.title }),
+              it.rating ? h('span', { class: 'poster__r', text: stars(it.rating) }) : null);
+          })))));
     }
   }
-  parts.feature.hidden = !first;
-  parts.field.hidden = !first;
-  parts.notes.replaceChildren(...noteLines(providers));
-  setSceneVisible(parts.scene, Boolean(first) || providers.some((p) => p.status !== 'ok'));
+  telaEl.hidden = !first;
+  monthsEl.hidden = !first || monthsEl.childElementCount === 0;
+  notesScreen.replaceChildren(...noteLines(providers));
+  setSceneVisible(screenScene, Boolean(first) || providers.some((p) => p.status !== 'ok'));
 }
 
 /* ============================================================ clima */
@@ -515,20 +549,24 @@ function renderWeather(res) {
   if (res.status === 'ok') {
     const w = res.data;
     weatherState = { category: w.category, isDay: w.isDay };
-    sky.set(w.category, w.isDay);
     if (!coverTinted) ambientTint();
-    const sun = w.sunrise && w.sunset ? `nascer ${w.sunrise.slice(11, 16)}  ·  pôr do sol ${w.sunset.slice(11, 16)}` : '';
+    const rows = [
+      ['máxima', `${w.high}°`], ['mínima', `${w.low}°`],
+      ['sensação', `${w.feelsLike}°`], ['vento', `${w.wind} km/h`],
+      w.sunrise && w.sunset ? ['nascer do sol', w.sunrise.slice(11, 16)] : null,
+      w.sunrise && w.sunset ? ['pôr do sol', w.sunset.slice(11, 16)] : null,
+    ].filter(Boolean);
     weatherEl.append(
-      h('div', { class: 'wx__main' }, h('span', { class: 'wx__temp', text: `${w.temperature}°` }), h('span', { class: 'wx__label', text: w.label })),
-      h('div', { class: 'wx__sub' },
-        [w.place, `máx ${w.high}°  ·  mín ${w.low}°`, `sensação ${w.feelsLike}°  ·  vento ${w.wind} km/h`, sun].filter(Boolean).map((t) => h('div', { text: t }))));
+      h('p', { class: 'wx__head' }, h('span', { class: 'wx__temp', text: `${w.temperature}°` }), h('span', { class: 'wx__label', text: w.label })),
+      w.place ? h('p', { class: 'wx__place', text: w.place }) : null,
+      h('dl', { class: 'wx__list' }, rows.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })])));
   } else if (res.status === 'not_configured' || res.status === 'denied') {
     weatherEl.append(
       res.status === 'denied'
         ? h('p', { class: 'note', text: 'Sem localização, não consigo ver o clima. Defina LOCATION_NAME no .env ou permita a localização no navegador.' })
-        : h('button', { class: 'linkish', type: 'button', onclick: askLocation, text: 'permitir localização para ver o clima' }));
+        : h('button', { class: 'linkish', type: 'button', onclick: askLocation, text: 'Permitir localização para ver o clima' }));
   } else {
-    weatherEl.append(h('p', { class: 'note' }, h('b', { text: 'Clima' }), ` — ${res.error?.message || 'indisponível no momento.'}`));
+    weatherEl.append(h('p', { class: 'note' }, h('b', { text: 'Clima' }), ` ${res.error?.message || 'Indisponível no momento.'}`));
   }
 }
 
@@ -539,13 +577,12 @@ async function pullWeather() {
     if (res.status === 'not_configured' && geoDenied) return renderWeather({ status: 'denied' });
     renderWeather(res);
   } catch {
-    renderWeather({ status: 'error', error: { message: 'sem conexão com o servidor.' } });
+    renderWeather({ status: 'error', error: { message: 'Sem conexão com o servidor.' } });
   }
 }
 
 /* ============================================================ ciclo de atualização */
 
-const sky = createSky(document.getElementById('sky'));
 const updatedEl = document.getElementById('updated');
 const sourcesEl = document.getElementById('sources');
 const offlineEl = document.getElementById('offline');
@@ -554,16 +591,14 @@ let firstLoad = true;
 function render(payload) {
   const by = (kind) => payload.providers.filter((p) => p.kind === kind);
   const audio = by('audio');
-  const m = merge(audio, { dedupe: true });
+  const m = merge(audio);
   renderNow(m, audio);
   renderSound(m);
-  for (const kind of ['screen', 'reading']) {
-    const list = by(kind);
-    if (list.length) renderShelf(kind, list);
-  }
-  updatedEl.textContent = `atualizado às ${fmtClock.format(new Date(payload.generatedAt))}`;
+  const screens = by('screen');
+  if (screens.length) renderScreens(screens);
+  updatedEl.textContent = `Atualizado às ${fmtClock.format(new Date(payload.generatedAt))}`;
   const connected = payload.providers.filter((p) => p.status === 'ok' || p.status === 'empty' || p.stale).map((p) => p.name);
-  sourcesEl.textContent = [...connected, 'Open-Meteo'].join(' · ');
+  sourcesEl.textContent = [...connected, 'Open-Meteo'].join(', ');
 }
 
 async function pull() {
@@ -598,7 +633,7 @@ function announceAuth() {
   const ok = q.get('connected');
   const bad = q.get('auth_error');
   if (!ok && !bad) return;
-  const name = { lastfm: 'Last.fm', spotify: 'Spotify' }[ok || bad] || 'o serviço';
+  const name = { spotify: 'Spotify' }[ok || bad] || 'o serviço';
   const text = ok ? `${name} conectado. Sua atividade já aparece aqui.` : `Não foi possível concluir a conexão com ${name}. Tente de novo.`;
   const toast = h('p', { class: 'note note--toast', role: 'status', text });
   document.body.append(toast);

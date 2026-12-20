@@ -11,7 +11,6 @@ process.env.ATMOSPHERE_TOKENS_FILE = join(dir, 'tokens.json');
 process.env.SPOTIFY_CLIENT_ID = 'client123';
 
 const { default: spotify, normalizeData } = await import('../providers/spotify.js');
-const { parseShelf } = await import('../providers/goodreads.js');
 const { tokens } = await import('../lib/tokens.js');
 
 // Respostas abaixo só existem para testar os parsers; o site nunca as usa.
@@ -118,44 +117,6 @@ test('spotify: autorização negada no retorno vira erro público, sem gravar to
     (e) => e.code === 'auth',
   );
   assert.equal(await tokens.get('spotify'), null);
-});
-
-const GR = `<?xml version="1.0"?><rss version="2.0"><channel>
-<item>
-  <title><![CDATA[Solaris]]></title>
-  <link><![CDATA[https://www.goodreads.com/review/show/123?utm_medium=api]]></link>
-  <book_large_image_url><![CDATA[https://i.gr-assets.com/images/S/compressed.photo.goodreads.com/books/1/abc._SY75_.jpg]]></book_large_image_url>
-  <author_name>Stanisław Lem</author_name>
-  <user_rating>5</user_rating>
-  <user_read_at><![CDATA[Fri, 11 Dec 2026 00:00:00 -0800]]></user_read_at>
-  <user_date_added><![CDATA[Mon, 01 Dec 2026 10:00:00 -0800]]></user_date_added>
-  <book_published>1961</book_published>
-  <user_review><![CDATA[Oceano &amp; memória.<br/><br/>Perturbador.]]></user_review>
-</item>
-<item>
-  <title>Sem capa</title>
-  <link>https://www.goodreads.com/review/show/456</link>
-  <book_large_image_url>https://s.gr-assets.com/assets/nophoto/book/111x148-bcc042a9c91a29c1d680899eff700a03.png</book_large_image_url>
-  <author_name>Alguém</author_name>
-  <user_rating>0</user_rating>
-  <user_read_at></user_read_at>
-  <user_date_added>Tue, 02 Dec 2026 09:00:00 -0800</user_date_added>
-  <user_review></user_review>
-</item></channel></rss>`;
-
-test('goodreads: extrai capa (e versão grande), nota, autor, resenha e datas', () => {
-  const [a, b] = parseShelf(GR, { dateField: 'user_read_at' });
-  assert.equal(a.title, 'Solaris');
-  assert.equal(a.subtitle, 'Stanisław Lem');
-  assert.equal(a.rating, 5);
-  assert.equal(a.url, 'https://www.goodreads.com/review/show/123'); // sem rastreadores
-  assert.match(a.image, /abc\._SY75_\.jpg$/);
-  assert.match(a.imageHD, /abc\._SY600_\.jpg$/);
-  assert.equal(a.at, '2026-12-11T08:00:00.000Z');
-  assert.equal(a.meta, 'Oceano & memória.\n\nPerturbador.');
-  assert.equal(b.image, null); // "nophoto" não é capa
-  assert.equal(b.rating, null); // 0 = sem nota
-  assert.equal(b.at, '2026-12-02T17:00:00.000Z'); // cai para a data de inclusão
 });
 
 test('spotify: uma parte fora do ar (503) não derruba o resto; só falha se tocando+recentes falharem', async () => {

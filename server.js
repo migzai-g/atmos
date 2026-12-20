@@ -29,6 +29,7 @@ const TYPES = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.png': 'image/png',
+  '.woff2': 'font/woff2',
   '.json': 'application/json; charset=utf-8',
 };
 
@@ -124,7 +125,7 @@ async function serveStatic(res, pathname) {
     const data = await readFile(file);
     res.writeHead(200, {
       'content-type': TYPES[extname(file)] || 'application/octet-stream',
-      'cache-control': 'no-cache',
+      'cache-control': extname(file) === '.woff2' ? 'public, max-age=31536000, immutable' : 'no-cache',
     });
     res.end(data);
   } catch {

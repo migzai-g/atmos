@@ -1,19 +1,17 @@
 import { publicError } from '../lib/http.js';
-import lastfm from './lastfm.js';
 import letterboxd from './letterboxd.js';
 import spotify from './spotify.js';
-import goodreads from './goodreads.js';
 
 /**
  * REGISTRO DE PROVEDORES
  * ----------------------
- * Para adicionar um serviço (Goodreads, Spotify...), crie um arquivo nesta pasta
+ * Para adicionar um serviço, crie um arquivo nesta pasta
  * que exporte um objeto com este contrato e acrescente-o à lista abaixo:
  *
  *   {
- *     id:   'goodreads',            // identificador único
- *     name: 'Goodreads',            // nome exibido
- *     kind: 'audio' | 'screen' | 'reading',  // em qual cena da interface entra
+ *     id:   'meuservico',           // identificador único
+ *     name: 'Meu Serviço',          // nome exibido
+ *     kind: 'audio' | 'screen',    // em qual cena da interface entra
  *     ttl:  600_000,                // quanto tempo (ms) manter em cache
  *     setup: 'Como configurar...',  // dica mostrada quando falta configuração
  *     isConfigured(): boolean | Promise<boolean>,
@@ -41,7 +39,7 @@ import goodreads from './goodreads.js';
  * A interface compõe a tela a partir de `kind` e dos campos normalizados;
  * não é preciso alterar o front-end para um novo provedor desses tipos.
  */
-export const providers = [lastfm, spotify, letterboxd, goodreads];
+export const providers = [spotify, letterboxd];
 
 export const findProvider = (id) => providers.find((p) => p.id === id) || null;
 

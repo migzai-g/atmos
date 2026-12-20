@@ -14,7 +14,7 @@ test('estado OAuth: cookie assinado aceita só o par provedor+state certo, dentr
   const state = oauth.newState();
   const c = oauth.seal({ id: 'spotify', state, verifier: 'ver' }, SECRET);
   assert.equal(oauth.open(c, { id: 'spotify', state }, SECRET).verifier, 'ver');
-  assert.equal(oauth.open(c, { id: 'lastfm', state }, SECRET), null); // outro provedor
+  assert.equal(oauth.open(c, { id: 'outro', state }, SECRET), null); // outro provedor
   assert.equal(oauth.open(c, { id: 'spotify', state: 'outro' }, SECRET), null); // outro state
   assert.equal(oauth.open(c, { id: 'spotify', state }, 'segredo-errado'), null); // outra chave
   assert.equal(oauth.open(c.replace(/^./, 'A'), { id: 'spotify', state }, SECRET), null); // adulterado
