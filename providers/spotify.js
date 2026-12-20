@@ -159,12 +159,24 @@ export default {
   },
 
   async fetch() {
+    // Cada parte falha sozinha: um 503 em "mais ouvidos" não apaga o que toca agora.
+    // Só é erro de verdade se nem "tocando agora" nem "recentes" responderem.
+    const errors = {};
+    const part = (name, fn) =>
+      fn().catch((err) => {
+        errors[name] = err;
+        console.error(`[atmosphere] spotify/${name}:`, err.code, err.message);
+        return undefined;
+      });
+    const top = (key, path) => () => slow(key, 30 * 60_000, () => api(path)).then((r) => r.value);
+
     const [playing, recent, artists, tracks] = await Promise.all([
-      api('/me/player/currently-playing', { allowEmpty: true }),
-      api('/me/player/recently-played?limit=30'),
-      slow('spotify:artists', 30 * 60_000, () => api('/me/top/artists?time_range=short_term&limit=8')).then((r) => r.value),
-      slow('spotify:tracks', 30 * 60_000, () => api('/me/top/tracks?time_range=short_term&limit=40')).then((r) => r.value),
+      part('playing', () => api('/me/player/currently-playing', { allowEmpty: true })),
+      part('recent', () => api('/me/player/recently-played?limit=30')),
+      part('artists', top('spotify:artists', '/me/top/artists?time_range=short_term&limit=8')),
+      part('tracks', top('spotify:tracks', '/me/top/tracks?time_range=short_term&limit=40')),
     ]);
+    if (errors.playing && errors.recent) throw errors.recent;
     return normalizeData({ playing, recent, artists, tracks });
   },
 

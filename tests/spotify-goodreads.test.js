@@ -157,3 +157,29 @@ test('goodreads: extrai capa (e versão grande), nota, autor, resenha e datas', 
   assert.equal(b.rating, null); // 0 = sem nota
   assert.equal(b.at, '2026-12-02T17:00:00.000Z'); // cai para a data de inclusão
 });
+
+test('spotify: uma parte fora do ar (503) não derruba o resto; só falha se tocando+recentes falharem', async () => {
+  await tokens.set('spotify', { accessToken: 'A', refreshToken: 'R', expiresAt: Date.now() + 3_600_000 });
+  const realFetch = globalThis.fetch;
+  const json = (b, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
+  const run = async (down) => {
+    globalThis.fetch = async (u) => {
+      const url = String(u);
+      if (down.some((d) => url.includes(d))) return json({}, 503);
+      if (url.includes('currently-playing')) return json({ is_playing: true, item: track('Ao vivo', 'Banda', 'Disco', IMGS) });
+      return json({ items: [{ played_at: '2026-12-20T14:00:00Z', track: track('Antes', 'Banda', 'Disco', IMGS) }] });
+    };
+    return spotify.fetch();
+  };
+  const origError = console.error;
+  console.error = () => {};
+  try {
+    const partial = await run(['recently-played']);
+    assert.equal(partial.now.title, 'Ao vivo');
+    assert.deepEqual(partial.recent, []);
+    await assert.rejects(run(['recently-played', 'currently-playing']), (e) => e.code === 'upstream');
+  } finally {
+    globalThis.fetch = realFetch;
+    console.error = origError;
+  }
+});
