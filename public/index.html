@@ -17,9 +17,11 @@
   <div class="grain" aria-hidden="true"></div>
 
   <main class="stage">
-    <div id="drift" class="drift" role="list" aria-label="Recentes"></div>
-    <time id="clock" class="clock" aria-label="Hora atual"></time>
-    <p id="weather" class="weather" aria-live="polite"></p>
+    <div class="time">
+      <time id="clock" class="clock" aria-label="Hora atual"></time>
+      <p class="date"><span class="greet" id="greet"></span><span id="datetext"></span></p>
+    </div>
+    <div id="weather" class="weather" aria-live="polite"></div>
 
     <a id="track" class="item track" hidden>
       <span class="cover" id="cover" aria-hidden="true"></span>
@@ -40,6 +42,7 @@
         <span class="aux" id="filmReview"></span>
       </span>
     </a>
+    <div id="recents" class="recents" hidden></div>
   </main>
 
   <p id="notes" class="notes" role="status"></p>

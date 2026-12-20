@@ -53,6 +53,7 @@ function setLink(el, item) {
 /* ============================================================ datas */
 
 const fmtClock = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', hour12: false });
+const fmtDate = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
 const fmtDay = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long' });
 const fmtDayYear = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' });
 const rtf = new Intl.RelativeTimeFormat('pt-BR', { numeric: 'auto' });
@@ -408,6 +409,10 @@ function tickClock() {
   lastMinute = text;
   clockEl.textContent = text;
   clockEl.dateTime = text;
+  const now = new Date();
+  const hr = now.getHours();
+  $('greet').textContent = hr < 5 ? 'boa madrugada' : hr < 12 ? 'bom dia' : hr < 18 ? 'boa tarde' : 'boa noite';
+  $('datetext').textContent = fmtDate.format(now);
   retheme();
   for (const el of document.querySelectorAll('[data-at]')) el.textContent = relative(el.dataset.at);
 }
@@ -430,18 +435,69 @@ function askLocation() {
   );
 }
 
+/** Ícones de traço fino (32×32). Só atributos de apresentação e classes: o CSP não aceita estilo inline. */
+const RAYS = (cx, cy, r1, r2, angles) => angles.map((a) => {
+  const rad = (a * Math.PI) / 180;
+  const f = (n) => n.toFixed(1);
+  return `<line x1="${f(cx + Math.cos(rad) * r1)}" y1="${f(cy + Math.sin(rad) * r1)}" x2="${f(cx + Math.cos(rad) * r2)}" y2="${f(cy + Math.sin(rad) * r2)}"/>`;
+}).join('');
+const CLOUD = '<path d="M10 24h12a5 5 0 0 0 .6-9.96A7 7 0 0 0 9.2 13.6 5.2 5.2 0 0 0 10 24z"/>';
+const lift = (inner) => `<g transform="translate(0 -3)"><g class="cloud">${CLOUD}</g></g>${inner}`;
+
+function weatherIcon(category, isDay) {
+  let inner;
+  switch (category) {
+    case 'clear':
+      inner = isDay
+        ? `<g class="spin"><circle cx="16" cy="16" r="5"/>${RAYS(16, 16, 8.5, 11.5, [0, 45, 90, 135, 180, 225, 270, 315])}</g>`
+        : '<path d="M23.5 19.2A9 9 0 0 1 12.8 8.5a9 9 0 1 0 10.7 10.7z"/><path d="M24 7v3M22.5 8.5h3" />';
+      break;
+    case 'clouds':
+      inner = isDay
+        ? `<g class="spin-p"><circle cx="10" cy="10" r="3.4"/>${RAYS(10, 10, 5.8, 7.8, [180, 225, 270, 315, 135])}</g><g transform="translate(3 3)"><g class="cloud">${CLOUD}</g></g>`
+        : `<g class="cloud">${CLOUD}</g>`;
+      break;
+    case 'rain':
+      inner = lift('<path class="drop" d="M11 24.5l-1.2 3"/><path class="drop d2" d="M16 24.5l-1.2 3"/><path class="drop d3" d="M21 24.5l-1.2 3"/>');
+      break;
+    case 'drizzle':
+      inner = lift('<path class="drop" d="M12.5 25l-.8 2"/><path class="drop d2" d="M19.5 25l-.8 2"/>');
+      break;
+    case 'storm':
+      inner = lift('<path class="bolt" d="M17 20.5l-3 4.5h3.2l-1.4 4 4.4-5.5h-3.2l1.2-3z"/>');
+      break;
+    case 'snow':
+      inner = lift('<circle class="flake" cx="11" cy="26" r=".9" fill="currentColor"/><circle class="flake d2" cx="16" cy="27" r=".9" fill="currentColor"/><circle class="flake d3" cx="21" cy="26" r=".9" fill="currentColor"/>');
+      break;
+    case 'fog':
+      inner = '<path class="mist" d="M7 12h18"/><path class="mist d2" d="M5 17h20"/><path class="mist" d="M9 22h18"/>';
+      break;
+    default:
+      inner = `<g class="cloud">${CLOUD}</g>`;
+  }
+  const wrap = h('span', { class: 'wx__icon' });
+  wrap.innerHTML = `<svg viewBox="0 0 32 32" width="100%" height="100%" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+  return wrap;
+}
+
 function renderWeather(res) {
   weatherEl.replaceChildren();
   weatherEl.removeAttribute('title');
   if (res.status === 'ok') {
     const w = res.data;
     weatherState = { category: w.category, isDay: w.isDay };
-    weatherEl.textContent = [`${w.temperature}°`, w.label.toLowerCase(), w.place].filter(Boolean).join(' · ');
-    weatherEl.title = `máx ${w.high}° · mín ${w.low}° · sensação ${w.feelsLike}° · vento ${w.wind} km/h`;
+    const hm = (iso) => (iso ? iso.slice(11, 16) : '');
+    const sun = w.sunrise && w.sunset ? `nascer ${hm(w.sunrise)} · pôr do sol ${hm(w.sunset)}` : '';
+    weatherEl.append(
+      weatherIcon(w.category, w.isDay),
+      h('span', { class: 'wx__text' },
+        h('span', { class: 'wx__main' }, h('b', { text: `${w.temperature}°` }), w.label.toLowerCase(), w.place ? h('span', { class: 'wx__place', text: w.place }) : null),
+        h('span', { class: 'wx__more', text: `máx ${w.high}° · mín ${w.low}° · sensação ${w.feelsLike}° · vento ${w.wind} km/h` }),
+        sun || w.place ? h('span', { class: 'wx__more', text: [sun, w.place].filter(Boolean).join(' · ') }) : null));
   } else if (res.status === 'not_configured') {
     weatherEl.append(h('button', { class: 'linkish', type: 'button', onclick: askLocation, text: 'ver o clima daqui' }));
   } else if (res.status === 'denied') {
-    weatherEl.textContent = 'defina LOCATION_NAME no .env para ver o clima';
+    weatherEl.append(h('span', { class: 'wx__main', text: 'defina LOCATION_NAME no .env para ver o clima' }));
   }
   retheme();
 }
@@ -543,79 +599,54 @@ function notes(providers) {
   notesEl.replaceChildren(...out.map(([name, msg]) => h('span', {}, h('b', { text: name }), ` ${msg}`)));
 }
 
-/* ---------- recentes à deriva: espalhados fora da área do que está em foco ---------- */
+/* ---------- recentes: duas fileiras (músicas e filmes), da mais nova para a mais antiga ---------- */
 
-const driftEl = $('drift');
-const hash32 = (str) => { let x = 2166136261; for (const ch of str) x = Math.imul(x ^ ch.charCodeAt(0), 16777619); return x >>> 0; };
-const rng = (seed) => { let s = seed || 1; return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296; };
+const recentsEl = $('recents');
+let lastRecents = null;
 
-/** Zonas proibidas [x0, x1, y0, y1] em %, por foco. */
-function keepOut(f, narrow) {
-  if (narrow) return f === 'time' ? [[0, 100, 26, 66], [0, 100, 90, 100]] : [[0, 100, 18, 80], [0, 100, 0, 12], [0, 100, 88, 100]];
-  if (f === 'music') return [[4, 64, 30, 70], [62, 100, 0, 16], [60, 100, 88, 100], [0, 30, 88, 100]];
-  if (f === 'film') return [[4, 68, 20, 80], [62, 100, 0, 8], [60, 100, 88, 100], [0, 30, 88, 100]];
-  return [[20, 80, 24, 70], [0, 32, 88, 100], [60, 100, 88, 100]];
-}
-
-let driftItems = [];
-function layoutDrift() {
+function renderRecents(tracks, films) {
+  lastRecents = [tracks, films];
   const narrow = innerWidth < 720;
-  const zones = keepOut(focus, narrow);
-  const placed = [];
-  const minPx = narrow ? 56 : 80;
-  for (const { el, key } of driftItems) {
-    const r = rng(hash32(key));
-    let spot = null;
-    for (let i = 0; i < 60 && !spot; i++) {
-      const x = 5 + r() * 90, y = 7 + r() * 86;
-      if (zones.some(([x0, x1, y0, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1)) continue;
-      if (placed.some((p) => Math.hypot(((p.x - x) * innerWidth) / 100, ((p.y - y) * innerHeight) / 100) < minPx)) continue;
-      spot = { x, y };
-    }
-    el.hidden = !spot;
-    if (!spot) continue;
-    placed.push(spot);
-    el.style.setProperty('--l', `${spot.x}%`);
-    el.style.setProperty('--t', `${spot.y}%`);
-    el.dataset.side = spot.x > 80 ? 'r' : spot.x < 20 ? 'l' : 'c';
-  }
-}
-
-function renderDrift(tracks, films) {
-  const narrow = innerWidth < 720;
-  const sig = [tracks, films].map((l) => l.map((i) => [i.title, i.subtitle, i.image]));
-  if (!changed('drift', [sig, narrow])) { layoutDrift(); return; }
   const seen = new Set();
-  const uniq = (list, kind, max) => list.filter((it) => {
+  const pick = (list, kind, max) => list.filter((it) => {
     const k = `${kind}|${it.title}|${it.subtitle || ''}`;
     if (seen.has(k)) return false;
     seen.add(k);
     return true;
   }).slice(0, max);
-  const t = uniq(tracks, 'm', narrow ? 5 : 8).map((it) => ({ it, kind: 'm' }));
-  const f = uniq(films, 'f', narrow ? 3 : 6).map((it) => ({ it, kind: 'f' }));
-  // intercala músicas e filmes para o espalhamento não agrupar um tipo só
-  const mixed = [];
-  for (let i = 0; i < Math.max(t.length, f.length); i++) { if (t[i]) mixed.push(t[i]); if (f[i]) mixed.push(f[i]); }
+  const t = pick(tracks, 'm', narrow ? 6 : 10);
+  const f = pick(films, 'f', narrow ? 5 : 8);
+  const sig = [t, f].map((l) => l.map((i) => [i.title, i.subtitle, i.image, i.at]));
+  if (!changed('recents', [sig, narrow])) return;
 
-  driftItems = mixed.map(({ it, kind }, i) => {
-    const key = `${kind}|${it.title}|${it.subtitle || ''}`;
-    const r = rng(hash32(key + 'm'));
-    const w = kind === 'm' ? (narrow ? 34 : 'clamp(38px, 5.2vmin, 58px)') : (narrow ? 26 : 'clamp(28px, 3.8vmin, 42px)');
-    const wv = typeof w === 'number' ? `${w}px` : w;
-    const hv = kind === 'm' ? wv : `calc(${wv} * 1.5)`;
-    const cap = h('span', { class: 'cap' }, h('span', { text: it.title }), h('small', { text: [it.subtitle, kind === 'f' && it.rating ? stars(it.rating) : '', when(it)].filter(Boolean).join(' · ') }));
-    const el = h('a', { class: 'dr', role: 'listitem', 'aria-label': `${it.title}${it.subtitle ? `, ${it.subtitle}` : ''}`, tabindex: safeUrl(it.url) ? null : '0' },
-      it.image ? h('img', { src: proxy(it.image), alt: '', loading: 'lazy', decoding: 'async' }) : h('span', { class: 'ph' }), cap);
-    setLink(el, it);
-    for (const [k, v] of Object.entries({ '--w': wv, '--h': hv, '--dx': `${(r() * 24 - 12).toFixed(1)}px`, '--dy': `${(r() * 24 - 12).toFixed(1)}px`, '--dur': `${(9 + r() * 9).toFixed(1)}s`, '--dly': `${(-r() * 12).toFixed(1)}s` })) el.style.setProperty(k, v);
-    el.querySelector('img')?.addEventListener('error', (e) => e.target.replaceWith(h('span', { class: 'ph' })), { once: true });
-    return { el, key };
-  });
-  driftEl.replaceChildren(...driftItems.map((d) => d.el));
-  layoutDrift();
+  const cap = h('p', { class: 'rcap', 'aria-hidden': 'true' });
+  const group = (label, items, kind) => items.length === 0 ? null : h('section', { class: 'rgroup' },
+    h('h2', { class: 'rlabel', text: label }),
+    h('div', { class: 'row', role: 'list' }, items.map((it, i) => {
+      const detail = [it.subtitle, kind === 'f' && it.rating ? stars(it.rating) : '', when(it)].filter(Boolean).join(' · ');
+      const el = h('a', {
+        class: `rc ${kind}`, role: 'listitem', tabindex: safeUrl(it.url) ? null : '0',
+        'aria-label': `${it.title}${detail ? `, ${detail}` : ''}`,
+      }, it.image ? h('img', { src: proxy(it.image), alt: '', loading: 'lazy', decoding: 'async' }) : h('span', { class: 'ph' }));
+      setLink(el, it);
+      el.style.setProperty('--o', String(Math.max(0.4, 1 - i * 0.06).toFixed(2)));
+      const show = () => { cap.textContent = detail ? `${it.title}, ${detail}` : it.title; };
+      const hide = () => { cap.textContent = ''; };
+      el.addEventListener('mouseenter', show); el.addEventListener('focus', show);
+      el.addEventListener('mouseleave', hide); el.addEventListener('blur', hide);
+      el.querySelector('img')?.addEventListener('error', (e) => e.target.replaceWith(h('span', { class: 'ph' })), { once: true });
+      return el;
+    })));
+
+  const groups = [group('ouvido recentemente', t, 'm'), group('visto recentemente', f, 'f')].filter(Boolean);
+  recentsEl.hidden = groups.length === 0;
+  recentsEl.replaceChildren(...groups, cap);
 }
-addEventListener('resize', () => layoutDrift());
+let resizeTimer = 0;
+addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (lastRecents) renderRecents(...lastRecents); }, 200);
+});
 
 function render(payload) {
   const by = (kind) => payload.providers.filter((p) => p.kind === kind);
@@ -638,7 +669,7 @@ function render(payload) {
   renderTrack(track, live);
   renderFilm(film);
   const same = (a, b) => a && b && a.title === b.title && (a.subtitle || '') === (b.subtitle || '');
-  renderDrift(
+  renderRecents(
     am.recent.filter((t) => !same(t, track)),
     films.filter((f) => !same(f, film)),
   );
